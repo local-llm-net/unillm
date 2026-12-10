@@ -5,9 +5,9 @@
 [![crates.io](https://img.shields.io/crates/v/unillm-runtime.svg)](https://crates.io/crates/unillm-runtime)
 [![docs.rs](https://img.shields.io/docsrs/unillm-runtime)](https://docs.rs/unillm-runtime)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/cognisoc/unillm/actions/workflows/ci.yml/badge.svg)](https://github.com/cognisoc/unillm/actions/workflows/ci.yml)
+[![CI](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml/badge.svg)](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml)
 
-**[Website](https://unillm.cognisoc.com)** · **[Docs](https://docs.cognisoc.com/unillm/)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)**
+**[Website](https://unillm.local-llm.net)** · **[Docs](https://docs.local-llm.net/unillm/)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)**
 
 ---
 
@@ -35,7 +35,7 @@ cargo add unillm-runtime
 Or build from source:
 
 ```bash
-git clone https://github.com/cognisoc/unillm.git
+git clone https://github.com/local-llm-net/unillm.git
 cd unillm
 cargo check            # verify compilation
 cargo test --workspace # run all tests
@@ -153,19 +153,19 @@ MIT — see [LICENSE](LICENSE) for details.
 
 ---
 
-## Part of the Cognisoc stack
+## Part of the local-llm.net stack
 
-**[Cognisoc](https://www.cognisoc.com)** builds open-source LLM inference for every language and every device — *LLM inference, everywhere.* This project is one of six:
+**[local-llm.net](https://www.local-llm.net)** builds open-source LLM inference for every language and every device — *LLM inference, everywhere.* This project is one of six:
 
 | Project | Language | What it does |
 |---|---|---|
-| [mullama](https://github.com/cognisoc/mullama) | Python · Node · Go · PHP · Rust · C | Local LLM runtime & server, drop-in Ollama alternative |
+| [mullama](https://github.com/local-llm-net/mullama) | Python · Node · Go · PHP · Rust · C | Local LLM runtime & server, drop-in Ollama alternative |
 | unillm **(this project)** | Rust | Modular inference runtime, 47 architectures |
-| [llamafu](https://github.com/cognisoc/llamafu) | Dart / Flutter | On-device inference for mobile apps |
-| [llmdot](https://github.com/cognisoc/llmdot) | C# / .NET | Local GGUF inference for the .NET ecosystem |
-| [cllm](https://github.com/cognisoc/cllm) | C | Bare-metal unikernel — boots straight into inference |
-| [zigllm](https://github.com/cognisoc/zigllm) | Zig | Learn LLMs by building one, from tensors to text |
+| [llamafu](https://github.com/local-llm-net/llamafu) | Dart / Flutter | On-device inference for mobile apps |
+| [llmdot](https://github.com/local-llm-net/llmdot) | C# / .NET | Local GGUF inference for the .NET ecosystem |
+| [cllm](https://github.com/local-llm-net/cllm) | C | Bare-metal unikernel — boots straight into inference |
+| [zigllm](https://github.com/local-llm-net/zigllm) | Zig | Learn LLMs by building one, from tensors to text |
 
-🌐 [cognisoc.com](https://www.cognisoc.com) · 📚 [docs.cognisoc.com](https://docs.cognisoc.com) · 🐙 [github.com/cognisoc](https://github.com/cognisoc)
+🌐 [www.local-llm.net](https://www.local-llm.net) · 📚 [docs.local-llm.net](https://docs.local-llm.net) · 🐙 [github.com/local-llm.net](https://github.com/local-llm.net)
 
 ---

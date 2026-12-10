@@ -13,7 +13,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Modular LLM inference runtime written in Rust"
 license = "MIT"
-repository = "https://github.com/cognisoc/unillm"
+repository = "https://github.com/local-llm-net/unillm"
 keywords = ["llm", "inference", "rust", "machine-learning"]
 categories = ["science", "concurrency"]
 
