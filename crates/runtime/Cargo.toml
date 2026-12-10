@@ -109,7 +109,7 @@ mime = "0.3"
 bytes = "1.0"
 
 # Re-add candle for tensor operations
-candle-transformers = "0.8"
+candle-transformers = "0.11"
 
 # Tokenization (HuggingFace tokenizers)
 tokenizers = "0.20"
