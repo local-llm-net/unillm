@@ -22,7 +22,7 @@ Before you begin, ensure you have:
 
 ```bash
 # Clone the repository
-git clone https://github.com/anthropics/unillm.git
+git clone https://github.com/local-llm-net/unillm.git
 cd unillm
 
 # Build the project

@@ -184,7 +184,7 @@ pub use your_model::YourModelV2;
 
 ```bash
 # Clone and build
-git clone https://github.com/your-org/unillm.git
+git clone https://github.com/local-llm-net/unillm.git
 cd unillm
 
 # Verify everything compiles

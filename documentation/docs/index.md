@@ -60,7 +60,7 @@ UniLLM supports **45+ model architectures** across 10 categories:
 ### Installation
 
 ```bash
-git clone https://github.com/anthropics/unillm.git
+git clone https://github.com/local-llm-net/unillm.git
 cd unillm
 cargo build --release
 ```

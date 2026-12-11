@@ -36,7 +36,7 @@ cargo --version
 ### Clone the Repository
 
 ```bash
-git clone https://github.com/anthropics/unillm.git
+git clone https://github.com/local-llm-net/unillm.git
 cd unillm
 ```
 

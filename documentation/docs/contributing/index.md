@@ -32,7 +32,7 @@ git clone https://github.com/YOUR_USERNAME/unillm.git
 cd unillm
 
 # Add upstream remote
-git remote add upstream https://github.com/unillm/unillm.git
+git remote add upstream https://github.com/local-llm-net/unillm.git
 
 # Create a branch
 git checkout -b feature/my-contribution

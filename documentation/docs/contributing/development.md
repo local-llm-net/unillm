@@ -20,7 +20,7 @@ This guide covers setting up a development environment for UniLLM.
 ### Clone the Repository
 
 ```bash
-git clone https://github.com/unillm/unillm.git
+git clone https://github.com/local-llm-net/unillm.git
 cd unillm
 ```
 
