@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml/badge.svg)](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml)
 
-**[Website](https://unillm.local-llm.net)** · **[Docs](https://docs.local-llm.net/unillm/)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)**
+**[Website](https://unillm.local-llm.net)** · **[Docs](https://docs.local-llm.net/unillm/)** · **[GitHub](https://github.com/local-llm-net/unillm)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)**
 
 ---
 
@@ -15,14 +15,16 @@
 
 unillm is a unified, type-safe inference runtime for large language models. Every one of its 47 supported
 architectures implements the same `Model` trait, so a single code path drives them all — no per-model glue, no
-framework lock-in. Weights load format-agnostically from SafeTensors, GGUF, or PyTorch checkpoints; tensor ops run
-device-agnostically across CPU, CUDA, and Metal. The three-layer design keeps concerns cleanly separated, and adding
-a new architecture is a matter of a config macro and a `forward()` pass — not a fork.
+framework lock-in. Weights load through one format-agnostic loader (GGUF and SafeTensors today); tensor ops sit
+behind a device abstraction (CPU today, with CUDA and Metal backends available through Candle feature flags). The
+three-layer design keeps concerns cleanly separated, and adding a new architecture is a matter of a config macro and
+a `forward()` pass — not a fork.
 
 - **Modular** — three composable layers (tensor ops, model trait, weight loading) you can extend independently.
 - **Type-safe** — one `Model` trait and a `model_config!` macro give every architecture a consistent, checked API.
-- **Format-agnostic** — SafeTensors, GGUF, and PyTorch weights load through one loader.
-- **Built to scale** — a hybrid KV cache (RadixAttention + PagedAttention) and continuous batching in the box.
+- **Format-agnostic** — GGUF (including quantized Q4/Q8 files) and SafeTensors weights load through one `UnifiedWeightLoader`.
+- **Built to scale** — a hybrid KV cache (RadixAttention + PagedAttention) and a continuous-batching scheduler in the box.
+- **Ollama-compatible CLI** — pull models by name from the Ollama registry, run them, or serve an OpenAI-compatible API.
 
 ## Install
 
@@ -32,53 +34,73 @@ Add the runtime to your project:
 cargo add unillm-runtime
 ```
 
-Or build from source:
+The crate's library name is `runtime`, so import it as `use runtime::...`. The companion crates
+[`unillm-inference`](https://crates.io/crates/unillm-inference), [`unillm-kv`](https://crates.io/crates/unillm-kv), and
+[`unillm-scheduler`](https://crates.io/crates/unillm-scheduler) are published too.
+
+The `unillm` command-line tool isn't on crates.io yet. Build it from source:
 
 ```bash
 git clone https://github.com/local-llm-net/unillm.git
 cd unillm
-cargo check            # verify compilation
-cargo test --workspace # run all tests
+cargo build --release -p unillm-bin       # binary at target/release/unillm
+cargo install --path crates/unillm-bin    # or install it onto your PATH
 ```
 
 ## Quick start
 
-```bash
-# Generate text (downloads TinyLlama on first run, ~600MB)
-cargo run --bin unillm -p unillm-bin -- --prompt "Explain gravity"
+`--model` takes either a local `.gguf` file or an Ollama model name. Named models are pulled from the Ollama registry
+on first use and cached under `~/.cache/unillm/ollama`.
 
-# Use a different model
-cargo run --bin unillm -p unillm-bin -- --model llama2:7b --prompt "Hello"
+```bash
+# Generate text (pulls TinyLlama on first run, ~640MB); -v prints timing metrics
+unillm -m tinyllama:latest -p "Explain gravity" -n 128 -v
+
+# Run a local GGUF file
+unillm -m ./models/model.gguf -p "The meaning of life is"
 
 # Interactive chat, with sampling controls
-cargo run --bin unillm -p unillm-bin -- --model llama2:7b --interactive --temp 0.7 --top-p 0.9
+unillm -m tinyllama:latest -i --temp 0.7 --top-p 0.9
 
 # Serve an OpenAI-compatible HTTP API
-cargo run --bin unillm -p unillm-bin -- serve --model llama2:7b --port 8080
+unillm serve -m tinyllama:latest --port 8080
 
 # Pull a model, then list what is cached
-cargo run --bin unillm -p unillm-bin -- pull tinyllama:latest
-cargo run --bin unillm -p unillm-bin -- list
+unillm pull tinyllama:latest
+unillm list
 ```
+
+If you haven't installed the binary, run it through Cargo instead: `cargo run --release -p unillm-bin -- <args>`.
+
+`unillm serve` exposes `POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, and `GET /health`.
+Add `--engine` to route requests through the batching/scheduling inference engine.
+
+![Terminal output of `unillm --help` and `unillm serve --help`, listing the pull, list, and serve subcommands and the sampling, context-size, thread, and device options](docs/images/unillm-cli-help.png)
+
+![Terminal output of unillm loading TinyLlama 1.1B from the Ollama cache, detecting the llama architecture, generating eight tokens greedily on CPU, and printing load, prompt-eval, and generation timings](docs/images/unillm-generate-tinyllama.png)
+
+*Real output from a CPU-only release build of `unillm` (paths shortened to `~`).*
 
 ## Architecture
 
 unillm is organized into three composable layers:
 
-1. **TensorCore** — Device-agnostic tensor operations (CPU, CUDA, Metal). All ops go through `ops_fn::operation()`.
-2. **ModelCore** — Universal `Model` trait with `forward()` and `generate()`. Configuration via the `model_config!` macro.
-3. **WeightLoaderCore** — Format-agnostic weight loading for SafeTensors, GGUF, and PyTorch files.
+1. **TensorCore** (`tensor_core.rs`) — Device-agnostic tensor operations behind a `Device` abstraction (CPU, CUDA, Metal), exposed through the `ops_fn` module.
+2. **ModelCore** (`model_core.rs`) — Universal `Model` trait with `forward()` and `generate()`. Configuration via the `model_config!` macro.
+3. **WeightLoaderCore** (`weight_loader_core.rs`) — Format-agnostic weight loading through `UnifiedWeightLoader` (GGUF and SafeTensors; the PyTorch loader is still a stub).
 
 On top of these, the workspace layers a high-level inference engine, a hybrid KV cache
 (RadixAttention + PagedAttention), and a request scheduler with continuous batching.
 
 ```
 crates/
-  runtime/       Core inference runtime (tensor ops, model trait, weight loading, 47 models)
-  inference/     High-level inference engine and batching
-  kv/            Hybrid KV cache (RadixAttention + PagedAttention)
-  scheduler/     Request scheduling with continuous batching
-docs/            Architecture docs, API reference, developer guide
+  runtime/       unillm-runtime: tensor ops, model trait, weight loading, 47 models, HTTP server
+  inference/     unillm-inference: high-level inference engine and batching
+  kv/            unillm-kv: hybrid KV cache (RadixAttention + PagedAttention)
+  scheduler/     unillm-scheduler: request scheduling with continuous batching
+  unillm-bin/    unillm-bin: the `unillm` command-line tool
+docs/            Architecture docs, API reference, developer guide, roadmap
+documentation/   MkDocs source for the documentation site
 ```
 
 ## Supported models
@@ -117,6 +139,8 @@ impl Model for MyModel {
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         // model-specific forward pass
     }
+
+    // ...plus new(), from_weights(), generate(), config(), memory_requirements(), to_device()
 }
 ```
 
@@ -142,10 +166,18 @@ See [docs/developer_guide.md](docs/developer_guide.md) for a full development se
 
 ## Status
 
-unillm runs inference today across all 47 architectures on CPU, CUDA, and Metal, with the hybrid KV cache and
-continuous-batching scheduler in place. Active work is focused on broadening quantization support, deepening the
-vision-language and audio paths, and performance tuning. See the [roadmap](docs/ROADMAP.md) for what's next, and
-[CONTRIBUTING.md](CONTRIBUTING.md) if you'd like to add an architecture.
+unillm is at v0.1.0 and still early:
+
+- **Works today:** end-to-end LLaMA-family inference from GGUF files on CPU (pull, load, tokenize, generate, stream),
+  interactive chat, and the OpenAI-compatible server. The CLI can dispatch GGUF models of the LLaMA, Qwen, Mistral,
+  Gemma, Phi, DeepSeek, Mixtral, and Yi architectures.
+- **In progress:** LLaMA is the only architecture validated end-to-end with real weights. The other 46 implement the
+  `Model` trait and pass unit tests with dummy tensors. Inference runs on CPU. CUDA and Metal backends are exposed
+  through Candle feature flags (`cuda` / `metal` on `unillm-runtime`) but have not been optimized yet. GGUF weights
+  are dequantized to f32 before inference.
+
+See the [roadmap](docs/ROADMAP.md) for what's next, and [CONTRIBUTING.md](CONTRIBUTING.md) if you'd like to add an
+architecture.
 
 ## License
 
@@ -155,7 +187,7 @@ MIT — see [LICENSE](LICENSE) for details.
 
 ## Part of the local-llm.net stack
 
-**[local-llm.net](https://www.local-llm.net)** builds open-source LLM inference for every language and every device — *LLM inference, everywhere.* This project is one of six:
+**[local-llm.net](https://www.local-llm.net)** builds open-source LLM inference for every language and every device — *LLM inference, everywhere.* This project is one of nine:
 
 | Project | Language | What it does |
 |---|---|---|
