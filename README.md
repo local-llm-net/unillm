@@ -9,6 +9,8 @@
 
 **[Website](https://unillm.local-llm.net)** · **[Docs](https://docs.local-llm.net/unillm/)** · **[GitHub](https://github.com/local-llm-net/unillm)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)**
 
+![Terminal output of unillm loading TinyLlama 1.1B from the Ollama cache, detecting the llama architecture, greedily completing "The sun rises in the" with eight tokens on CPU, and printing load, prompt-eval, and generation timings](docs/images/unillm-generate-tinyllama.png)
+
 ---
 
 ## Why unillm
@@ -75,11 +77,11 @@ If you haven't installed the binary, run it through Cargo instead: `cargo run --
 `unillm serve` exposes `POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, and `GET /health`.
 Add `--engine` to route requests through the batching/scheduling inference engine.
 
-![Terminal output of `unillm --help` and `unillm serve --help`, listing the pull, list, and serve subcommands and the sampling, context-size, thread, and device options](docs/images/unillm-cli-help.png)
+![Terminal output of `unillm --help`, listing the pull, list, and serve subcommands and the model, prompt, sampling, context-size, thread, seed, interactive, verbose, and device options](docs/images/unillm-cli-help.png)
 
-![Terminal output of unillm loading TinyLlama 1.1B from the Ollama cache, detecting the llama architecture, generating eight tokens greedily on CPU, and printing load, prompt-eval, and generation timings](docs/images/unillm-generate-tinyllama.png)
+![curl calls against a running `unillm serve`: GET /v1/models listing tinyllama:latest, and POST /v1/completions greedily completing "The sun rises in the" with token usage](docs/images/unillm-serve-api.png)
 
-*Real output from a CPU-only release build of `unillm` (paths shortened to `~`).*
+*Real output from a CPU-only release build of `unillm` (paths shortened to `~`); the API calls ran against `unillm serve -m tinyllama:latest --port 4412 --host 127.0.0.1`. The generation run is shown at the top of this README.*
 
 ## Architecture
 
