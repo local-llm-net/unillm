@@ -105,6 +105,8 @@ pub struct LlamaAttention {
     num_key_value_heads: usize,
     head_dim: usize,
     scale: f32,
+    /// Use adjacent-pair (GGML) RoPE instead of rotate-half (HF) RoPE.
+    rope_interleaved: bool,
 }
 
 /// Llama MLP (feed-forward network)
@@ -190,9 +192,14 @@ impl Model for LlamaModelV2 {
         // Load quantized lm_head if available
         model.lm_head_q = weights.get_quantized("lm_head.weight");
 
+        // GGUF checkpoints store LLaMA Q/K projections permuted for
+        // adjacent-pair RoPE (see `rotate_rope`).
+        let rope_interleaved = weights.gguf_config.is_some();
+
         // Load layer weights (including quantized)
         for (i, layer) in model.layers.iter_mut().enumerate() {
             layer.load_weights(&weights, i)?;
+            layer.self_attn.rope_interleaved = rope_interleaved;
         }
 
         Ok(model)
@@ -893,12 +900,46 @@ impl LlamaLayer {
 /// Apply Rotary Position Embedding (RoPE) to Q and K tensors
 /// Input shape: [batch, heads, seq, head_dim]
 /// Returns tensors with same shape but with positional information encoded
+/// Rotate `x` ([batch, heads, seq, head_dim]) by the RoPE angles in `cos`/`sin`
+/// ([1, 1, seq, head_dim / 2]).
+///
+/// * `interleaved == false`: rotate-half layout (HF/NeoX), pairing dimension
+///   `i` with `i + head_dim / 2`. This matches HF safetensors checkpoints.
+/// * `interleaved == true`: adjacent-pair layout (original Meta/GGML), pairing
+///   `2i` with `2i + 1`. llama.cpp's converter permutes the Q/K projection rows
+///   of LLaMA-family models into this layout, so GGUF weights need it.
+fn rotate_rope(
+    x: &candle_core::Tensor,
+    cos: &candle_core::Tensor,
+    sin: &candle_core::Tensor,
+    half_dim: usize,
+    interleaved: bool,
+) -> Result<candle_core::Tensor> {
+    if interleaved {
+        let (b, h, s, d) = x.dims4()?;
+        let pairs = x.contiguous()?.reshape((b, h, s, half_dim, 2))?;
+        let x0 = pairs.narrow(4, 0, 1)?.squeeze(4)?;
+        let x1 = pairs.narrow(4, 1, 1)?.squeeze(4)?;
+        let r0 = (x0.broadcast_mul(cos)? - x1.broadcast_mul(sin)?)?;
+        let r1 = (x0.broadcast_mul(sin)? + x1.broadcast_mul(cos)?)?;
+        Ok(candle_core::Tensor::stack(&[&r0, &r1], 4)?.reshape((b, h, s, d))?)
+    } else {
+        // rotated = [x1*cos - x2*sin, x1*sin + x2*cos] with x = [x1, x2]
+        let x1 = x.narrow(3, 0, half_dim)?;
+        let x2 = x.narrow(3, half_dim, half_dim)?;
+        let r1 = (x1.broadcast_mul(cos)? - x2.broadcast_mul(sin)?)?;
+        let r2 = (x1.broadcast_mul(sin)? + x2.broadcast_mul(cos)?)?;
+        Ok(candle_core::Tensor::cat(&[&r1, &r2], 3)?)
+    }
+}
+
 fn apply_rope(
     q: &candle_core::Tensor,
     k: &candle_core::Tensor,
     seq_len: usize,
     head_dim: usize,
     rope_theta: f32,
+    interleaved: bool,
 ) -> Result<(candle_core::Tensor, candle_core::Tensor)> {
     let device = q.device();
 
@@ -929,26 +970,8 @@ fn apply_rope(
     let cos = cos.unsqueeze(0)?.unsqueeze(0)?;
     let sin = sin.unsqueeze(0)?.unsqueeze(0)?;
 
-    // Apply RoPE rotation
-    // Split q and k into two halves along head_dim
-    // q = [q1, q2], k = [k1, k2] where each half has shape [..., half_dim]
-    // rotated_q = [q1*cos - q2*sin, q1*sin + q2*cos]
-    // rotated_k = [k1*cos - k2*sin, k1*sin + k2*cos]
-
-    let q_half1 = q.narrow(3, 0, half_dim)?;
-    let q_half2 = q.narrow(3, half_dim, half_dim)?;
-    let k_half1 = k.narrow(3, 0, half_dim)?;
-    let k_half2 = k.narrow(3, half_dim, half_dim)?;
-
-    // Apply rotation
-    let q_rot1 = (q_half1.broadcast_mul(&cos)? - q_half2.broadcast_mul(&sin)?)?;
-    let q_rot2 = (q_half1.broadcast_mul(&sin)? + q_half2.broadcast_mul(&cos)?)?;
-    let k_rot1 = (k_half1.broadcast_mul(&cos)? - k_half2.broadcast_mul(&sin)?)?;
-    let k_rot2 = (k_half1.broadcast_mul(&sin)? + k_half2.broadcast_mul(&cos)?)?;
-
-    // Concatenate rotated halves
-    let q_rotated = candle_core::Tensor::cat(&[&q_rot1, &q_rot2], 3)?;
-    let k_rotated = candle_core::Tensor::cat(&[&k_rot1, &k_rot2], 3)?;
+    let q_rotated = rotate_rope(q, &cos, &sin, half_dim, interleaved)?;
+    let k_rotated = rotate_rope(k, &cos, &sin, half_dim, interleaved)?;
 
     Ok((q_rotated, k_rotated))
 }
@@ -964,6 +987,7 @@ fn apply_rope_with_offset(
     head_dim: usize,
     rope_theta: f32,
     position_offset: usize,
+    interleaved: bool,
 ) -> Result<(candle_core::Tensor, candle_core::Tensor)> {
     let device = q.device();
 
@@ -994,21 +1018,8 @@ fn apply_rope_with_offset(
     let cos = cos.unsqueeze(0)?.unsqueeze(0)?;
     let sin = sin.unsqueeze(0)?.unsqueeze(0)?;
 
-    // Apply RoPE rotation
-    let q_half1 = q.narrow(3, 0, half_dim)?;
-    let q_half2 = q.narrow(3, half_dim, half_dim)?;
-    let k_half1 = k.narrow(3, 0, half_dim)?;
-    let k_half2 = k.narrow(3, half_dim, half_dim)?;
-
-    // Apply rotation
-    let q_rot1 = (q_half1.broadcast_mul(&cos)? - q_half2.broadcast_mul(&sin)?)?;
-    let q_rot2 = (q_half1.broadcast_mul(&sin)? + q_half2.broadcast_mul(&cos)?)?;
-    let k_rot1 = (k_half1.broadcast_mul(&cos)? - k_half2.broadcast_mul(&sin)?)?;
-    let k_rot2 = (k_half1.broadcast_mul(&sin)? + k_half2.broadcast_mul(&cos)?)?;
-
-    // Concatenate rotated halves
-    let q_rotated = candle_core::Tensor::cat(&[&q_rot1, &q_rot2], 3)?;
-    let k_rotated = candle_core::Tensor::cat(&[&k_rot1, &k_rot2], 3)?;
+    let q_rotated = rotate_rope(q, &cos, &sin, half_dim, interleaved)?;
+    let k_rotated = rotate_rope(k, &cos, &sin, half_dim, interleaved)?;
 
     Ok((q_rotated, k_rotated))
 }
@@ -1062,6 +1073,7 @@ impl LlamaAttention {
             num_key_value_heads,
             head_dim,
             scale,
+            rope_interleaved: false,
         })
     }
 
@@ -1110,8 +1122,14 @@ impl LlamaAttention {
             .transpose(1, 2)?; // [batch, kv_heads, seq, head_dim]
 
         // 2.5 Apply RoPE (Rotary Position Embedding) to Q and K
-        let (q_with_rope, k_with_rope) =
-            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
+        let (q_with_rope, k_with_rope) = apply_rope(
+            &q_reshaped,
+            &k_reshaped,
+            seq_len,
+            self.head_dim,
+            rope_theta,
+            self.rope_interleaved,
+        )?;
 
         // 3. Handle GQA (Grouped Query Attention) - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
@@ -1243,6 +1261,7 @@ impl LlamaAttention {
             self.head_dim,
             rope_theta,
             position_offset,
+            self.rope_interleaved,
         )?;
 
         // 4. Handle GQA expansion for K before caching (expand once, cache expanded)
@@ -1566,6 +1585,58 @@ impl LlamaMLP {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_interleaved_rope_matches_permuted_rotate_half() {
+        // llama.cpp's converter permutes each head's Q/K rows so that
+        // gguf[2j] = hf[j] and gguf[2j + 1] = hf[j + head_dim / 2]. Applying
+        // adjacent-pair RoPE to the permuted layout must give the same result
+        // as rotate-half RoPE on the HF layout, permuted the same way.
+        let dev = candle_core::Device::Cpu;
+        let (heads, seq, head_dim) = (2, 5, 8);
+        let half = head_dim / 2;
+        let q = candle_core::Tensor::randn(0f32, 1.0, (1, heads, seq, head_dim), &dev).unwrap();
+        let k = candle_core::Tensor::randn(0f32, 1.0, (1, heads, seq, head_dim), &dev).unwrap();
+
+        let perm: Vec<u32> = (0..half as u32)
+            .flat_map(|j| [j, j + half as u32])
+            .collect();
+        let perm = candle_core::Tensor::new(perm.as_slice(), &dev).unwrap();
+        let to_gguf = |t: &candle_core::Tensor| t.index_select(&perm, 3).unwrap();
+
+        for offset in [0, 7] {
+            let (q_hf, k_hf) =
+                apply_rope_with_offset(&q, &k, seq, head_dim, 10000.0, offset, false).unwrap();
+            let (q_gg, k_gg) = apply_rope_with_offset(
+                &to_gguf(&q),
+                &to_gguf(&k),
+                seq,
+                head_dim,
+                10000.0,
+                offset,
+                true,
+            )
+            .unwrap();
+
+            for (expected, actual) in [(to_gguf(&q_hf), q_gg), (to_gguf(&k_hf), k_gg)] {
+                let diff = (expected - actual)
+                    .unwrap()
+                    .abs()
+                    .unwrap()
+                    .max_all()
+                    .unwrap()
+                    .to_scalar::<f32>()
+                    .unwrap();
+                assert!(diff < 1e-5, "offset {offset}: max diff {diff}");
+            }
+        }
+
+        // apply_rope is the offset-0 case.
+        let (a, _) = apply_rope(&q, &k, seq, head_dim, 10000.0, true).unwrap();
+        let (b, _) = apply_rope_with_offset(&q, &k, seq, head_dim, 10000.0, 0, true).unwrap();
+        let diff = (a - b).unwrap().abs().unwrap().max_all().unwrap();
+        assert_eq!(diff.to_scalar::<f32>().unwrap(), 0.0);
+    }
 
     #[test]
     fn test_llama_model_creation() {
