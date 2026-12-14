@@ -51,18 +51,13 @@ impl Request {
 }
 
 /// Request priority levels for scheduling
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum RequestPriority {
     Low = 0,
+    #[default]
     Normal = 1,
     High = 2,
     Critical = 3,
-}
-
-impl Default for RequestPriority {
-    fn default() -> Self {
-        Self::Normal
-    }
 }
 
 /// Scheduling policy options
@@ -346,5 +341,11 @@ impl WorkloadProfile {
         if self.memory_patterns.len() > 100 {
             self.memory_patterns.remove(0);
         }
+    }
+}
+
+impl Default for WorkloadProfile {
+    fn default() -> Self {
+        Self::new()
     }
 }

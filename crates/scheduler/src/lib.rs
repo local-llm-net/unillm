@@ -11,9 +11,7 @@ mod intelligent_scheduler;
 mod stream_overlap;
 pub mod types;
 
-use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 // Existing components
@@ -285,7 +283,7 @@ impl ContinuousBatchingScheduler {
 
         // Sort pending requests by priority (highest first)
         let mut sorted_requests: Vec<_> = self.pending_requests.drain(..).collect();
-        sorted_requests.sort_by(|a, b| b.priority.cmp(&a.priority));
+        sorted_requests.sort_by_key(|r| std::cmp::Reverse(r.priority));
 
         for request in sorted_requests {
             let request_tokens = request.total_length();
@@ -461,6 +459,12 @@ impl SchedulerStats {
             average_batch_size: 0.0,
             average_request_latency: Duration::from_millis(0),
         }
+    }
+}
+
+impl Default for SchedulerStats {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

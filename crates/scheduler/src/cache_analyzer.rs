@@ -4,11 +4,10 @@
 //! request scheduling based on cache hit potential and memory constraints.
 
 use crate::types::{
-    BatchAnalysis, MemoryConstraints, OptimizationOpportunity, OptimizationResult,
-    OptimizationType, PrefixSharingGroup, Request,
+    BatchAnalysis, OptimizationOpportunity, OptimizationResult, OptimizationType,
+    PrefixSharingGroup, Request,
 };
-use kv::{GpuIntegratedCache, GpuIntegratedCacheStats, SequenceId, TokenId};
-use std::collections::{BTreeMap, HashMap};
+use kv::{GpuIntegratedCache, GpuIntegratedCacheStats, TokenId};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,26 +15,12 @@ use std::time::{Duration, Instant};
 pub struct CacheAwareAnalyzer {
     /// Reference to the GPU-integrated cache system
     gpu_cache: Arc<Mutex<GpuIntegratedCache>>,
-    /// Prefix tree for fast common sequence detection
-    prefix_detector: RadixPrefixMatcher,
-    /// Memory pressure monitoring and prediction
-    memory_monitor: MemoryPressureMonitor,
-    /// Access pattern predictor for cache warming
-    access_predictor: AccessPatternPredictor,
-    /// Performance history for analysis refinement
-    analysis_history: AnalysisHistory,
 }
 
 impl CacheAwareAnalyzer {
     /// Create a new cache analyzer with GPU integration
     pub fn new(gpu_cache: Arc<Mutex<GpuIntegratedCache>>) -> Self {
-        Self {
-            gpu_cache,
-            prefix_detector: RadixPrefixMatcher::new(),
-            memory_monitor: MemoryPressureMonitor::new(),
-            access_predictor: AccessPatternPredictor::new(),
-            analysis_history: AnalysisHistory::new(),
-        }
+        Self { gpu_cache }
     }
 
     /// Analyze a batch of requests for cache optimization opportunities
@@ -172,12 +157,9 @@ impl CacheAwareAnalyzer {
             processed[i] = true;
         }
 
-        let total_sharing_potential = optimization_ops.iter().map(|op| op.potential_savings).sum();
-
         PrefixAnalysis {
             sharing_groups,
             optimization_ops,
-            total_sharing_potential,
         }
     }
 
@@ -185,7 +167,7 @@ impl CacheAwareAnalyzer {
     fn predict_cache_hits(
         &self,
         requests: &[Request],
-        cache_stats: &GpuIntegratedCacheStats,
+        _cache_stats: &GpuIntegratedCacheStats,
     ) -> CachePrediction {
         let mut hit_predictions = Vec::new();
         let mut total_hit_rate = 0.0;
@@ -201,14 +183,7 @@ impl CacheAwareAnalyzer {
             let cache_pressure_factor = 1.0 - (50.0f64 / 100.0).powf(2.0); // TODO: calculate real memory usage percent
             let adjusted_hit_rate = prefix_hit_probability * cache_pressure_factor;
 
-            hit_predictions.push(RequestCachePrediction {
-                request_id: request.id,
-                l1_hit_probability: adjusted_hit_rate,
-                l2_hit_probability: adjusted_hit_rate * 0.7, // L2 typically has lower hit rate
-                l3_hit_probability: adjusted_hit_rate * 0.3, // L3 much lower
-                overall_hit_probability: adjusted_hit_rate,
-                confidence: 0.85,
-            });
+            hit_predictions.push(RequestCachePrediction { confidence: 0.85 });
 
             total_hit_rate += adjusted_hit_rate;
         }
@@ -216,7 +191,6 @@ impl CacheAwareAnalyzer {
         CachePrediction {
             request_predictions: hit_predictions,
             average_hit_rate: total_hit_rate / requests.len() as f64,
-            cache_efficiency_score: 0.7, // TODO: calculate from actual hit rates
         }
     }
 
@@ -248,10 +222,7 @@ impl CacheAwareAnalyzer {
 
         MemoryAnalysis {
             total_memory_needed,
-            available_memory,
-            memory_utilization,
             pressure_score,
-            fragmentation_factor: 0.1, // TODO: calculate actual fragmentation
             allocation_feasible: total_memory_needed < available_memory,
         }
     }
@@ -293,9 +264,6 @@ impl CacheAwareAnalyzer {
         PerformancePrediction {
             expected_latency: final_latency,
             expected_throughput,
-            cache_contribution: cache_predictions.average_hit_rate * 0.3,
-            memory_pressure_impact: memory_penalty - 1.0,
-            prefix_sharing_benefit: prefix_sharing_boost - 1.0,
         }
     }
 
@@ -383,16 +351,10 @@ impl CacheAwareAnalyzer {
 pub struct PrefixAnalysis {
     pub sharing_groups: Vec<PrefixSharingGroup>,
     pub optimization_ops: Vec<OptimizationOpportunity>,
-    pub total_sharing_potential: usize,
 }
 
 #[derive(Debug)]
 pub struct RequestCachePrediction {
-    pub request_id: u64,
-    pub l1_hit_probability: f64,
-    pub l2_hit_probability: f64,
-    pub l3_hit_probability: f64,
-    pub overall_hit_probability: f64,
     pub confidence: f64,
 }
 
@@ -400,16 +362,12 @@ pub struct RequestCachePrediction {
 pub struct CachePrediction {
     pub request_predictions: Vec<RequestCachePrediction>,
     pub average_hit_rate: f64,
-    pub cache_efficiency_score: f64,
 }
 
 #[derive(Debug)]
 pub struct MemoryAnalysis {
     pub total_memory_needed: usize,
-    pub available_memory: usize,
-    pub memory_utilization: f64,
     pub pressure_score: f64,
-    pub fragmentation_factor: f64,
     pub allocation_feasible: bool,
 }
 
@@ -417,48 +375,4 @@ pub struct MemoryAnalysis {
 pub struct PerformancePrediction {
     pub expected_latency: Duration,
     pub expected_throughput: f64,
-    pub cache_contribution: f64,
-    pub memory_pressure_impact: f64,
-    pub prefix_sharing_benefit: f64,
-}
-
-// Placeholder implementations for supporting components
-pub struct RadixPrefixMatcher {
-    // Would contain radix tree for fast prefix matching
-}
-
-impl RadixPrefixMatcher {
-    pub fn new() -> Self {
-        Self {}
-    }
-}
-
-pub struct MemoryPressureMonitor {
-    // Would track memory pressure over time
-}
-
-impl MemoryPressureMonitor {
-    pub fn new() -> Self {
-        Self {}
-    }
-}
-
-pub struct AccessPatternPredictor {
-    // Would predict future access patterns
-}
-
-impl AccessPatternPredictor {
-    pub fn new() -> Self {
-        Self {}
-    }
-}
-
-pub struct AnalysisHistory {
-    // Would track analysis accuracy over time
-}
-
-impl AnalysisHistory {
-    pub fn new() -> Self {
-        Self {}
-    }
 }

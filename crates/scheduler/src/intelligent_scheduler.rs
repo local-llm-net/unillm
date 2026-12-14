@@ -4,16 +4,14 @@
 //! to achieve superior performance through cache-aware scheduling policies.
 
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::{BatchAnalysis, Request, RequestBatch, RequestPriority, RequestState, SchedulerStats};
+use crate::{Request, RequestBatch, RequestPriority, RequestState};
 
 // Import our GPU-integrated cache system
-use kv::{
-    CacheHandle, CacheTier, GpuBackendType, GpuIntegratedCache, GpuIntegratedCacheStats, TokenId,
-};
+use kv::{GpuIntegratedCache, GpuIntegratedCacheStats, TokenId};
 
 /// Intelligent scheduling policies
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,29 +32,20 @@ pub enum SchedulingPolicy {
 #[derive(Debug, Clone)]
 pub struct RequestAnalysis {
     pub request_id: u32,
-    pub cache_hit_potential: f64,    // 0.0-1.0, likelihood of cache hits
-    pub prefix_sharing_score: f64,   // 0.0-1.0, prefix sharing potential
-    pub memory_requirement: usize,   // Estimated GPU memory needed
-    pub priority_boost: f64,         // Priority adjustment based on analysis
-    pub estimated_latency: Duration, // Predicted processing latency
+    pub cache_hit_potential: f64,  // 0.0-1.0, likelihood of cache hits
+    pub prefix_sharing_score: f64, // 0.0-1.0, prefix sharing potential
+    pub memory_requirement: usize, // Estimated GPU memory needed
 }
 
 /// Cache-aware batch optimizer
 pub struct CacheAwareBatchOptimizer {
     gpu_cache: Arc<Mutex<GpuIntegratedCache>>,
     policy: SchedulingPolicy,
-    workload_analyzer: WorkloadAnalyzer,
-    performance_predictor: PerformancePredictor,
 }
 
 impl CacheAwareBatchOptimizer {
     pub fn new(gpu_cache: Arc<Mutex<GpuIntegratedCache>>, policy: SchedulingPolicy) -> Self {
-        Self {
-            gpu_cache,
-            policy,
-            workload_analyzer: WorkloadAnalyzer::new(),
-            performance_predictor: PerformancePredictor::new(),
-        }
+        Self { gpu_cache, policy }
     }
 
     /// Analyze a single request for scheduling optimization
@@ -88,29 +77,11 @@ impl CacheAwareBatchOptimizer {
         // Estimate memory requirement based on sequence length and model parameters
         let memory_requirement = self.estimate_memory_requirement(request);
 
-        // Calculate priority boost based on cache potential
-        let priority_boost = match self.policy {
-            SchedulingPolicy::CacheAware | SchedulingPolicy::GpuMemoryOptimized => {
-                cache_hit_potential * 0.5 + prefix_sharing_score * 0.3
-            }
-            SchedulingPolicy::LongestPrefixMatch => prefix_sharing_score * 0.7,
-            _ => 0.0,
-        };
-
-        // Predict processing latency
-        let estimated_latency = self.performance_predictor.predict_latency(
-            request,
-            cache_hit_potential,
-            memory_requirement,
-        );
-
         RequestAnalysis {
             request_id: request.id,
             cache_hit_potential,
             prefix_sharing_score,
             memory_requirement,
-            priority_boost,
-            estimated_latency,
         }
     }
 
@@ -121,7 +92,7 @@ impl CacheAwareBatchOptimizer {
         max_batch_size: usize,
         max_memory: usize,
     ) -> Vec<u32> {
-        let mut analyses: Vec<_> = requests.iter().map(|r| self.analyze_request(r)).collect();
+        let analyses: Vec<_> = requests.iter().map(|r| self.analyze_request(r)).collect();
 
         match self.policy {
             SchedulingPolicy::FCFS => {
@@ -271,7 +242,7 @@ impl CacheAwareBatchOptimizer {
         // Simplified heuristic - in practice would analyze against active sequences
         // Higher score for longer sequences (more likely to have sharing opportunities)
         let length_factor = (tokens.len() as f64).log10() / 4.0; // Normalize to ~0-1 range
-        length_factor.min(1.0).max(0.0)
+        length_factor.clamp(0.0, 1.0)
     }
 
     fn estimate_memory_requirement(&self, request: &Request) -> usize {
@@ -287,134 +258,6 @@ impl CacheAwareBatchOptimizer {
 
         // Add some overhead for intermediate computations
         (kv_memory as f64 * 1.2) as usize
-    }
-}
-
-/// Workload analyzer to understand access patterns
-pub struct WorkloadAnalyzer {
-    request_history: VecDeque<RequestAnalysis>,
-    prefix_patterns: HashMap<Vec<TokenId>, usize>, // Track common prefixes
-}
-
-impl WorkloadAnalyzer {
-    pub fn new() -> Self {
-        Self {
-            request_history: VecDeque::new(),
-            prefix_patterns: HashMap::new(),
-        }
-    }
-
-    pub fn analyze_request(&mut self, analysis: RequestAnalysis) {
-        // Track request analysis for workload learning
-        self.request_history.push_back(analysis);
-
-        // Keep only recent history (sliding window)
-        if self.request_history.len() > 1000 {
-            self.request_history.pop_front();
-        }
-    }
-
-    pub fn get_workload_characteristics(&self) -> WorkloadCharacteristics {
-        let avg_cache_hit_potential = self
-            .request_history
-            .iter()
-            .map(|a| a.cache_hit_potential)
-            .sum::<f64>()
-            / self.request_history.len() as f64;
-
-        let avg_prefix_sharing = self
-            .request_history
-            .iter()
-            .map(|a| a.prefix_sharing_score)
-            .sum::<f64>()
-            / self.request_history.len() as f64;
-
-        let avg_memory_requirement = self
-            .request_history
-            .iter()
-            .map(|a| a.memory_requirement)
-            .sum::<usize>()
-            / self.request_history.len();
-
-        WorkloadCharacteristics {
-            avg_cache_hit_potential,
-            avg_prefix_sharing_score: avg_prefix_sharing,
-            avg_memory_requirement,
-            request_rate: self.calculate_request_rate(),
-        }
-    }
-
-    fn calculate_request_rate(&self) -> f64 {
-        // Calculate requests per second based on recent history
-        if self.request_history.len() < 2 {
-            return 0.0;
-        }
-
-        let time_span = Duration::from_secs(60); // Look at last minute
-        let recent_count = self
-            .request_history
-            .iter()
-            .filter(|a| {
-                // Simplified - would need to track timestamps
-                true
-            })
-            .count();
-
-        recent_count as f64 / time_span.as_secs() as f64
-    }
-}
-
-/// Workload characteristics for adaptive scheduling
-#[derive(Debug, Clone)]
-pub struct WorkloadCharacteristics {
-    pub avg_cache_hit_potential: f64,
-    pub avg_prefix_sharing_score: f64,
-    pub avg_memory_requirement: usize,
-    pub request_rate: f64,
-}
-
-/// Performance predictor for latency estimation
-pub struct PerformancePredictor {
-    baseline_latencies: HashMap<usize, Duration>, // sequence_length -> baseline latency
-}
-
-impl PerformancePredictor {
-    pub fn new() -> Self {
-        let mut baseline_latencies = HashMap::new();
-
-        // Initialize with some baseline estimates (would be learned from data)
-        baseline_latencies.insert(128, Duration::from_millis(10)); // Short sequences
-        baseline_latencies.insert(512, Duration::from_millis(25)); // Medium sequences
-        baseline_latencies.insert(2048, Duration::from_millis(80)); // Long sequences
-        baseline_latencies.insert(8192, Duration::from_millis(300)); // Very long sequences
-
-        Self { baseline_latencies }
-    }
-
-    pub fn predict_latency(
-        &self,
-        request: &Request,
-        cache_hit_potential: f64,
-        memory_requirement: usize,
-    ) -> Duration {
-        let sequence_length = request.total_length();
-
-        // Find closest baseline
-        let baseline_latency = self
-            .baseline_latencies
-            .iter()
-            .min_by_key(|(len, _)| (**len as isize - sequence_length as isize).abs())
-            .map(|(_, latency)| *latency)
-            .unwrap_or(Duration::from_millis(50));
-
-        // Adjust for cache hits (cache hits reduce latency)
-        let cache_factor = 1.0 - (cache_hit_potential * 0.3); // Up to 30% reduction
-
-        // Adjust for memory pressure (higher memory usage can increase latency)
-        let memory_factor = 1.0 + (memory_requirement as f64 / 1_000_000_000.0) * 0.1; // Slight increase for high memory
-
-        let adjusted_latency = baseline_latency.mul_f64(cache_factor * memory_factor);
-        adjusted_latency
     }
 }
 
@@ -492,7 +335,7 @@ impl IntelligentScheduler {
         let request_id = self.next_request_id;
         self.next_request_id += 1;
 
-        let mut request = Request::new(request_id, prompt_tokens, max_output_length, priority);
+        let request = Request::new(request_id, prompt_tokens, max_output_length, priority);
 
         // Analyze request for cache potential immediately
         let analysis = self.batch_optimizer.analyze_request(&request);
@@ -579,7 +422,7 @@ impl IntelligentScheduler {
             / self.stats.batches_created as f64;
 
         // Try to prefetch GPU memory for the batch
-        if let Ok(mut gpu_cache) = self.gpu_cache.try_lock() {
+        if let Ok(_gpu_cache) = self.gpu_cache.try_lock() {
             // This would be implemented to prefetch memory for the batch
             // gpu_cache.prefetch_batch_memory(&batch);
         }
@@ -766,8 +609,6 @@ impl IntelligentScheduler {
             batch_optimizer: CacheAwareBatchOptimizer {
                 gpu_cache: kv_cache.clone(),
                 policy: SchedulingPolicy::FCFS,
-                workload_analyzer: WorkloadAnalyzer::new(),
-                performance_predictor: PerformancePredictor::new(),
             },
             current_policy: SchedulingPolicy::FCFS,
             policy_performance: HashMap::new(),
@@ -794,8 +635,6 @@ impl IntelligentScheduler {
             batch_optimizer: CacheAwareBatchOptimizer {
                 gpu_cache: kv_cache.clone(),
                 policy: SchedulingPolicy::FCFS,
-                workload_analyzer: WorkloadAnalyzer::new(),
-                performance_predictor: PerformancePredictor::new(),
             },
             current_policy: SchedulingPolicy::FCFS,
             policy_performance: HashMap::new(),

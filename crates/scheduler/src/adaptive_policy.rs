@@ -27,6 +27,12 @@ pub struct AdaptivePolicyEngine {
     analysis_metrics: AnalysisMetrics,
 }
 
+impl Default for AdaptivePolicyEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AdaptivePolicyEngine {
     /// Create a new adaptive policy engine
     pub fn new() -> Self {
@@ -93,13 +99,13 @@ impl AdaptivePolicyEngine {
     }
 
     /// Predict optimal policy for incoming requests
-    pub fn predict_optimal_policy(&self, incoming_requests: &[Request]) -> SchedulingPolicy {
-        let request_analysis = self.analyze_request_characteristics(incoming_requests);
-        let current_workload = &self.workload_characteristics;
-
+    ///
+    /// The current optimizer only considers the observed workload profile;
+    /// the incoming requests are not yet taken into account.
+    pub fn predict_optimal_policy(&self, _incoming_requests: &[Request]) -> SchedulingPolicy {
         // Use ML model to predict best policy
         self.policy_optimizer
-            .predict_optimal_policy(&request_analysis, current_workload)
+            .predict_optimal_policy(&self.workload_characteristics)
     }
 
     /// Get current policy and its confidence score
@@ -202,7 +208,6 @@ impl AdaptivePolicyEngine {
                 confidence: 0.0,
                 expected_improvement: 0.0,
                 transition_cost: Duration::from_millis(0),
-                risk_assessment: RiskLevel::None,
             };
         }
 
@@ -232,14 +237,13 @@ impl AdaptivePolicyEngine {
         // Decide if change is worthwhile
         let recommended_change = expected_improvement > 0.1 && // At least 10% improvement
             transition_cost < Duration::from_millis(50) && // Low transition cost
-            matches!(risk, RiskLevel::Low | RiskLevel::None);
+            matches!(risk, RiskLevel::Low);
 
         PolicyChangeEvaluation {
             recommended_change,
             confidence: self.calculate_change_confidence(expected_improvement, &risk),
             expected_improvement,
             transition_cost,
-            risk_assessment: risk,
         }
     }
 
@@ -431,7 +435,7 @@ impl AdaptivePolicyEngine {
         }
 
         if variance_sum > 0.0 {
-            (autocorr_sum / variance_sum).abs() as f64
+            (autocorr_sum / variance_sum).abs()
         } else {
             0.5
         }
@@ -498,7 +502,6 @@ impl AdaptivePolicyEngine {
     fn calculate_change_confidence(&self, expected_improvement: f64, risk: &RiskLevel) -> f64 {
         let base_confidence = expected_improvement.abs().min(1.0);
         let risk_penalty = match risk {
-            RiskLevel::None => 0.0,
             RiskLevel::Low => 0.1,
             RiskLevel::Medium => 0.3,
             RiskLevel::High => 0.5,
@@ -531,34 +534,6 @@ impl AdaptivePolicyEngine {
             analysis.cache_hit_pattern.average_hit_rate,
             analysis.memory_pressure_trend
         )
-    }
-
-    fn analyze_request_characteristics(&self, requests: &[Request]) -> RequestAnalysis {
-        if requests.is_empty() {
-            return RequestAnalysis::default();
-        }
-
-        let total_prompt_tokens: usize = requests.iter().map(|r| r.prompt_tokens.len()).sum();
-        let avg_prompt_length = total_prompt_tokens as f64 / requests.len() as f64;
-        let max_prompt_length = requests
-            .iter()
-            .map(|r| r.prompt_tokens.len())
-            .max()
-            .unwrap_or(0);
-        let min_prompt_length = requests
-            .iter()
-            .map(|r| r.prompt_tokens.len())
-            .min()
-            .unwrap_or(0);
-
-        RequestAnalysis {
-            count: requests.len(),
-            average_prompt_length: avg_prompt_length,
-            max_prompt_length,
-            min_prompt_length,
-            total_tokens: total_prompt_tokens,
-            memory_requirement_estimate: total_prompt_tokens * 32, // 32 bytes per token
-        }
     }
 }
 
@@ -595,7 +570,6 @@ impl PolicyPerformanceMetrics {
         self.last_used = Some(Instant::now());
 
         let measurement = PerformanceMeasurement {
-            timestamp: Instant::now(),
             latency: metrics.batch_formation_time,
             throughput: metrics.requests_per_second,
             cache_hit_rate: metrics.cache_hit_rate,
@@ -687,7 +661,6 @@ impl PolicyPerformanceMetrics {
 
 #[derive(Debug, Clone)]
 struct PerformanceMeasurement {
-    timestamp: Instant,
     latency: Duration,
     throughput: f64,
     cache_hit_rate: f64,
@@ -749,28 +722,16 @@ pub struct PolicyChangeEvaluation {
     pub confidence: f64,
     pub expected_improvement: f64,
     pub transition_cost: Duration,
-    pub risk_assessment: RiskLevel,
 }
 
 #[derive(Debug)]
 pub enum RiskLevel {
-    None,
     Low,
     Medium,
     High,
 }
 
 // PolicyAction is now imported from types.rs
-
-#[derive(Debug, Default)]
-pub struct RequestAnalysis {
-    pub count: usize,
-    pub average_prompt_length: f64,
-    pub max_prompt_length: usize,
-    pub min_prompt_length: usize,
-    pub total_tokens: usize,
-    pub memory_requirement_estimate: usize,
-}
 
 // Placeholder implementations for supporting components
 
@@ -811,11 +772,7 @@ impl PolicyOptimizer {
         Self {}
     }
 
-    pub fn predict_optimal_policy(
-        &self,
-        _request_analysis: &RequestAnalysis,
-        _workload: &WorkloadProfile,
-    ) -> SchedulingPolicy {
+    pub fn predict_optimal_policy(&self, _workload: &WorkloadProfile) -> SchedulingPolicy {
         SchedulingPolicy::CacheAware // Simplified implementation
     }
 

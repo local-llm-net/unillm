@@ -7,7 +7,7 @@ use crate::types::{
     AllocationEvent, AllocationEventType, AllocationRecommendation, MemoryFeasibility,
     OptimalBatchSize, Request,
 };
-use kv::{GpuIntegratedCache, GpuIntegratedCacheStats};
+use kv::GpuIntegratedCache;
 use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -228,7 +228,7 @@ impl GpuMemoryTracker {
     fn calculate_batch_memory_requirement(&self, requests: &[Request]) -> BatchMemoryRequirement {
         let mut total_prompt_tokens = 0;
         let mut total_generation_tokens = 0;
-        let mut sequence_count = requests.len();
+        let sequence_count = requests.len();
 
         for request in requests {
             total_prompt_tokens += request.prompt_tokens.len();
@@ -249,17 +249,12 @@ impl GpuMemoryTracker {
 
         BatchMemoryRequirement {
             total_bytes,
-            kv_cache_bytes,
-            metadata_bytes: metadata_overhead,
-            attention_bytes: attention_overhead,
-            sequence_count,
             total_tokens,
             average_tokens_per_sequence: total_tokens / sequence_count,
         }
     }
 
     fn calculate_memory_pressure(&self) -> f64 {
-        let current_available = self.available_memory.load(Ordering::Acquire);
         let cache_stats = {
             let cache_guard = self.gpu_cache.lock().unwrap();
             cache_guard.get_stats()
@@ -323,7 +318,7 @@ impl GpuMemoryTracker {
 
     fn estimate_throughput(
         &self,
-        requests: &[Request],
+        _requests: &[Request],
         requirement: &BatchMemoryRequirement,
     ) -> f64 {
         // Simplified throughput estimation based on token count and memory efficiency
@@ -414,10 +409,6 @@ impl GpuMemoryTracker {
 #[derive(Debug, Clone)]
 pub struct BatchMemoryRequirement {
     pub total_bytes: usize,
-    pub kv_cache_bytes: usize,
-    pub metadata_bytes: usize,
-    pub attention_bytes: usize,
-    pub sequence_count: usize,
     pub total_tokens: usize,
     pub average_tokens_per_sequence: usize,
 }

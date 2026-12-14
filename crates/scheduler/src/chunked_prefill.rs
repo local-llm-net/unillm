@@ -229,7 +229,7 @@ impl ChunkedPrefillManager {
             // Move to completed chunks
             self.completed_chunks
                 .entry(chunk.request_id)
-                .or_insert_with(Vec::new)
+                .or_default()
                 .push(chunk);
 
             self.stats.chunks_completed += 1;
@@ -291,10 +291,9 @@ impl ChunkedPrefillManager {
             Duration::from_millis(50) // 50ms baseline
         } else {
             // Multiple chunks processing time
-            let num_chunks =
-                (prompt_length + self.config.max_chunk_size - 1) / self.config.max_chunk_size;
+            let num_chunks = prompt_length.div_ceil(self.config.max_chunk_size);
             let parallel_chunks = std::cmp::min(num_chunks, self.config.parallel_chunks);
-            let processing_rounds = (num_chunks + parallel_chunks - 1) / parallel_chunks;
+            let processing_rounds = num_chunks.div_ceil(parallel_chunks);
 
             Duration::from_millis(50 * processing_rounds as u64)
         }
@@ -320,6 +319,12 @@ impl PrefillStats {
             average_chunk_size: 0.0,
             parallel_efficiency: 0.0,
         }
+    }
+}
+
+impl Default for PrefillStats {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

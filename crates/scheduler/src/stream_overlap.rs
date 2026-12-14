@@ -1,7 +1,6 @@
 //! Stream overlap implementation for H2D/compute overlap
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Stream types for different operations
@@ -102,6 +101,12 @@ pub struct StreamOverlapManager {
     stats: StreamOverlapStats,
 }
 
+impl Default for StreamOverlapManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl StreamOverlapManager {
     /// Create a new stream overlap manager
     pub fn new() -> Self {
@@ -132,7 +137,7 @@ impl StreamOverlapManager {
     pub fn add_stream(&mut self, stream_type: StreamType, stream_id: u32) {
         self.stream_pools
             .entry(stream_type)
-            .or_insert_with(VecDeque::new)
+            .or_default()
             .push_back(stream_id);
 
         println!("Added stream {} to {:?} pool", stream_id, stream_type);
@@ -175,7 +180,7 @@ impl StreamOverlapManager {
 
         // Sort pending operations by priority
         let mut sorted_ops: Vec<_> = self.pending_operations.drain(..).collect();
-        sorted_ops.sort_by(|a, b| b.priority.cmp(&a.priority));
+        sorted_ops.sort_by_key(|op| std::cmp::Reverse(op.priority));
 
         for operation in sorted_ops {
             // Check if dependencies are satisfied
@@ -246,7 +251,7 @@ impl StreamOverlapManager {
     pub fn return_stream(&mut self, stream_type: StreamType, stream_id: u32) {
         self.stream_pools
             .entry(stream_type)
-            .or_insert_with(VecDeque::new)
+            .or_default()
             .push_back(stream_id);
 
         println!("Returned stream {} to {:?} pool", stream_id, stream_type);
@@ -326,6 +331,12 @@ impl StreamOverlapStats {
     }
 }
 
+impl Default for StreamOverlapStats {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl std::fmt::Display for StreamOverlapStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -343,7 +354,7 @@ pub fn create_h2d_operation(
     src_ptr: u64,
     dst_ptr: u64,
     size: usize,
-    priority: StreamPriority,
+    _priority: StreamPriority,
 ) -> OperationData {
     OperationData::H2DTransfer {
         src_ptr,
