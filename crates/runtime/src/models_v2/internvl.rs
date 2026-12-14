@@ -47,7 +47,11 @@ impl InternVLConfig {
 pub struct InternVLModelV2 {
     config: InternVLConfig,
     device: Device,
+    // Image path not yet wired into forward(); see the vision encoder types.
+    #[allow(dead_code)]
     vision_encoder: InternViTEncoder,
+    // Image path not yet wired into forward(); see the vision encoder types.
+    #[allow(dead_code)]
     mlp_projector: Tensor,
     embed_tokens: Tensor,
     layers: Vec<InternLMLayer>,
@@ -55,6 +59,9 @@ pub struct InternVLModelV2 {
     lm_head: Tensor,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct InternViTEncoder {
     patch_embed: Tensor,
     blocks: Vec<InternViTBlock>,
@@ -62,6 +69,9 @@ pub struct InternViTEncoder {
     hidden_size: usize,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct InternViTBlock {
     norm1: Tensor,
     attn_qkv: Tensor,

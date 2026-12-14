@@ -57,7 +57,11 @@ impl Phi3VisionConfig {
 pub struct Phi3VisionModelV2 {
     config: Phi3VisionConfig,
     device: Device,
+    // Image path not yet wired into forward(); see the vision encoder types.
+    #[allow(dead_code)]
     vision_encoder: Phi3VisionEncoder,
+    // Image path not yet wired into forward(); see the vision encoder types.
+    #[allow(dead_code)]
     projector: Phi3VisionProjector,
     embed_tokens: Tensor,
     layers: Vec<Phi3VisionDecoderLayer>,
@@ -65,6 +69,9 @@ pub struct Phi3VisionModelV2 {
     lm_head: Tensor,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct Phi3VisionEncoder {
     patch_embed: Tensor,
     cls_token: Tensor,
@@ -74,6 +81,9 @@ pub struct Phi3VisionEncoder {
     config: Phi3VisionConfig,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct VitBlock {
     norm1: Tensor,
     attn_qkv: Tensor,
@@ -85,6 +95,9 @@ pub struct VitBlock {
     head_dim: usize,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct Phi3VisionProjector {
     linear1: Tensor,
     linear2: Tensor,

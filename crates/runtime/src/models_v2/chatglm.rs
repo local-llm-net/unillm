@@ -16,32 +16,34 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// ChatGLM model configuration using the model_config macro
-model_config!(ChatGLMConfig {
-    vocab_size: usize = 65024,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 13696,
-    num_hidden_layers: usize = 28,
-    num_attention_heads: usize = 32,
-    num_key_value_heads: usize = 2,
-    hidden_act: String = "swiglu".to_string(),
-    max_position_embeddings: usize = 8192,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-5,
-    use_cache: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 1,
-    eos_token_id: i64 = 2,
-    tie_word_embeddings: bool = false,
-    rope_theta: f32 = 10000.0,
-    attention_dropout: f32 = 0.0,
-    // ChatGLM specific
-    add_bias_linear: bool = false,
-    add_qkv_bias: bool = true,
-    apply_residual_connection_post_layernorm: bool = false,
-    kv_channels: usize = 128,
-    multi_query_attention: bool = true,
-});
+model_config!(
+    /// ChatGLM model configuration using the model_config macro
+    ChatGLMConfig {
+        vocab_size: usize = 65024,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 13696,
+        num_hidden_layers: usize = 28,
+        num_attention_heads: usize = 32,
+        num_key_value_heads: usize = 2,
+        hidden_act: String = "swiglu".to_string(),
+        max_position_embeddings: usize = 8192,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-5,
+        use_cache: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 1,
+        eos_token_id: i64 = 2,
+        tie_word_embeddings: bool = false,
+        rope_theta: f32 = 10000.0,
+        attention_dropout: f32 = 0.0,
+        // ChatGLM specific
+        add_bias_linear: bool = false,
+        add_qkv_bias: bool = true,
+        apply_residual_connection_post_layernorm: bool = false,
+        kv_channels: usize = 128,
+        multi_query_attention: bool = true,
+    }
+);
 
 impl ChatGLMConfig {
     /// Create ChatGLMConfig from GGUF model configuration
@@ -357,7 +359,7 @@ impl Model for ChatGLMModelV2 {
         self.output_layer = self.output_layer.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -431,11 +433,11 @@ impl ChatGLMLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
-        self.self_attention.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attention.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -691,7 +693,7 @@ impl ChatGLMAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.query_key_value = self.query_key_value.to_device(device)?;
         if let Some(ref mut bias) = self.qkv_bias {
             *bias = bias.to_device(device)?;
@@ -768,7 +770,7 @@ impl ChatGLMMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense_h_to_4h = self.dense_h_to_4h.to_device(device)?;
         self.dense_4h_to_h = self.dense_4h_to_h.to_device(device)?;
         Ok(())

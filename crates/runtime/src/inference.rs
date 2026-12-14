@@ -11,9 +11,7 @@
 //! 5. Min-p filtering
 //! 6. Sampling from the final distribution
 
-use crate::model_core::{
-    GenerationConfig, Model, ModelConfig, ModelError, ModelInputs, ModelResult,
-};
+use crate::model_core::{GenerationConfig, Model, ModelError, ModelInputs, ModelResult};
 use crate::models_v2::llama::{LlamaConfig, LlamaModelV2};
 use crate::tensor_core::{Device, Tensor};
 use crate::tokenizer::Tokenizer;
@@ -218,7 +216,7 @@ impl Sampler {
                     mask[*idx] = true;
                     if cum_sum >= config.top_p {
                         // Zero out everything after this
-                        for (_, (remaining_idx, _)) in indexed_probs[i + 1..].iter().enumerate() {
+                        for (remaining_idx, _) in indexed_probs[i + 1..].iter() {
                             mask[*remaining_idx] = false;
                         }
                         break;
@@ -332,6 +330,12 @@ impl Sampler {
             }
         }
         result
+    }
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -562,6 +566,12 @@ impl InferencePipelineBuilder {
             .map_err(|e| ModelError::InitializationFailed(e.to_string()))?;
 
         Ok(InferencePipeline::new(model, tokenizer))
+    }
+}
+
+impl Default for InferencePipelineBuilder {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

@@ -54,14 +54,14 @@ pub struct Wav2Vec2ConvLayer {
     conv_weight: Tensor,
     conv_bias: Option<Tensor>,
     layer_norm: Option<Tensor>,
-    in_channels: usize,
     out_channels: usize,
-    kernel_size: usize,
     stride: usize,
 }
 
 pub struct Wav2Vec2Encoder {
     layers: Vec<Wav2Vec2EncoderLayer>,
+    // Positional conv embedding is not applied in forward() yet.
+    #[allow(dead_code)]
     pos_conv_embed: Tensor,
     layer_norm: Tensor,
 }
@@ -234,9 +234,7 @@ impl Wav2Vec2ConvLayer {
             conv_weight,
             conv_bias,
             layer_norm,
-            in_channels,
             out_channels,
-            kernel_size,
             stride,
         })
     }

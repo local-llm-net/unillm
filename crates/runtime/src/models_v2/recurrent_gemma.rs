@@ -13,26 +13,28 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// RecurrentGemma model configuration
-model_config!(RecurrentGemmaConfig {
-    vocab_size: usize = 256000,
-    hidden_size: usize = 2560,
-    num_hidden_layers: usize = 26,
-    intermediate_size: usize = 7680,
-    num_attention_heads: usize = 10,
-    num_key_value_heads: usize = 1,
-    head_dim: usize = 256,
-    max_position_embeddings: usize = 8192,
-    rms_norm_eps: f32 = 1e-6,
-    rope_theta: f32 = 10000.0,
-    attention_window_size: usize = 2048, // Local attention window
-    lru_width: usize = 0,                // 0 = auto: hidden_size
-    recurrent_block_ratio: usize = 2,    // 1 attention per N blocks
-    tie_word_embeddings: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 2,
-    eos_token_id: i64 = 1,
-});
+model_config!(
+    /// RecurrentGemma model configuration
+    RecurrentGemmaConfig {
+        vocab_size: usize = 256000,
+        hidden_size: usize = 2560,
+        num_hidden_layers: usize = 26,
+        intermediate_size: usize = 7680,
+        num_attention_heads: usize = 10,
+        num_key_value_heads: usize = 1,
+        head_dim: usize = 256,
+        max_position_embeddings: usize = 8192,
+        rms_norm_eps: f32 = 1e-6,
+        rope_theta: f32 = 10000.0,
+        attention_window_size: usize = 2048, // Local attention window
+        lru_width: usize = 0,                // 0 = auto: hidden_size
+        recurrent_block_ratio: usize = 2,    // 1 attention per N blocks
+        tie_word_embeddings: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 2,
+        eos_token_id: i64 = 1,
+    }
+);
 
 impl RecurrentGemmaConfig {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -61,7 +63,7 @@ impl RecurrentGemmaConfig {
 
     pub fn is_recurrent_layer(&self, layer_idx: usize) -> bool {
         // Recurrent layers are all except those at positions divisible by recurrent_block_ratio
-        layer_idx % self.recurrent_block_ratio != 0
+        !layer_idx.is_multiple_of(self.recurrent_block_ratio)
     }
 }
 
@@ -364,7 +366,7 @@ impl Model for RecurrentGemmaModelV2 {
             self.lm_head = self.lm_head.to_device(device)?;
         }
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -510,18 +512,18 @@ impl RecurrentGemmaLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.pre_feedforward_layernorm = self.pre_feedforward_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         self.post_feedforward_layernorm = self.post_feedforward_layernorm.to_device(device)?;
 
         match &mut self.layer_type {
-            RecurrentGemmaLayerType::Attention(attn) => attn.to_device(device)?,
-            RecurrentGemmaLayerType::Recurrent(rec) => rec.to_device(device)?,
+            RecurrentGemmaLayerType::Attention(attn) => attn.move_to_device(device)?,
+            RecurrentGemmaLayerType::Recurrent(rec) => rec.move_to_device(device)?,
         }
 
-        self.mlp.to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -680,7 +682,7 @@ impl GriffinAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -820,7 +822,7 @@ impl GriffinRecurrent {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.linear_x = self.linear_x.to_device(device)?;
         self.linear_y = self.linear_y.to_device(device)?;
         self.a_param = self.a_param.to_device(device)?;
@@ -879,7 +881,7 @@ impl GriffinMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

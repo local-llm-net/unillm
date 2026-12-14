@@ -86,7 +86,6 @@ pub struct PhiAttention {
     num_key_value_heads: usize,
     head_dim: usize,
     scale: f32,
-    partial_rotary_factor: f32,
 }
 
 pub struct PhiMLP {
@@ -307,7 +306,7 @@ impl Model for PhiModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -667,9 +666,9 @@ impl PhiLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         Ok(())
     }
@@ -775,7 +774,6 @@ impl PhiAttention {
             num_key_value_heads,
             head_dim,
             scale,
-            partial_rotary_factor: config.partial_rotary_factor,
         })
     }
 
@@ -1042,7 +1040,7 @@ impl PhiAttention {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -1108,7 +1106,7 @@ impl PhiMLP {
         }
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.fc1 = self.fc1.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         Ok(())

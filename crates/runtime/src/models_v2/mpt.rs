@@ -223,7 +223,7 @@ impl Model for MPTModelV2 {
         self.wte = self.wte.to_device(device)?;
         self.norm_f = self.norm_f.to_device(device)?;
         for b in &mut self.blocks {
-            b.to_device(device)?;
+            b.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -275,9 +275,9 @@ impl MPTBlock {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.attn.to_device(device)?;
-        self.ffn.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.attn.move_to_device(device)?;
+        self.ffn.move_to_device(device)?;
         self.norm_1 = self.norm_1.to_device(device)?;
         self.norm_2 = self.norm_2.to_device(device)?;
         Ok(())
@@ -382,7 +382,7 @@ impl MPTAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.out_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.wqkv = self.wqkv.to_device(device)?;
         self.out_proj = self.out_proj.to_device(device)?;
         Ok(())
@@ -409,7 +409,7 @@ impl MPTFFN {
         let h = ops_fn::gelu(&h)?;
         ops_fn::matmul(&h, &self.down_proj)
     }
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;
         Ok(())

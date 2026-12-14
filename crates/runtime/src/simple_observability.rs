@@ -211,6 +211,12 @@ unillm_cache_hit_rate {:.2}
     }
 }
 
+impl Default for SimpleMetrics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Zero-overhead request timer
 pub struct RequestTimer {
     start: Option<Instant>,

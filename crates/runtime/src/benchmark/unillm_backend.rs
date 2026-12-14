@@ -87,7 +87,6 @@ impl InferenceBackend for UniLLMBackend {
 
         // Track timing
         let start = Instant::now();
-        let mut first_token_time: Option<std::time::Duration> = None;
 
         // === PREFILL PHASE ===
         // Process entire prompt at once
@@ -102,7 +101,7 @@ impl InferenceBackend for UniLLMBackend {
         let outputs = model.forward_with_cache(&inputs, Some(&mut cache))?;
 
         // Record time to first token (after prefill)
-        first_token_time = Some(start.elapsed());
+        let first_token_time = Some(start.elapsed());
 
         // Get logits and sample first new token
         let logits = match outputs {

@@ -1,7 +1,6 @@
 //! Benchmark runner implementation
 
 use std::path::Path;
-use std::time::Instant;
 
 use anyhow::Result;
 use prettytable::{row, Table};

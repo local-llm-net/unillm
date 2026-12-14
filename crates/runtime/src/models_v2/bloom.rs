@@ -242,7 +242,7 @@ impl Model for BLOOMModelV2 {
         self.ln_f = self.ln_f.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for l in &mut self.layers {
-            l.to_device(device)?;
+            l.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -298,9 +298,9 @@ impl BLOOMLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attention.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attention.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -397,7 +397,7 @@ impl BLOOMAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.dense)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.query_key_value = self.query_key_value.to_device(device)?;
         self.dense = self.dense.to_device(device)?;
         Ok(())
@@ -424,7 +424,7 @@ impl BLOOMMLP {
         let h = ops_fn::gelu(&h)?;
         ops_fn::matmul(&h, &self.dense_4h_to_h)
     }
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense_h_to_4h = self.dense_h_to_4h.to_device(device)?;
         self.dense_4h_to_h = self.dense_4h_to_h.to_device(device)?;
         Ok(())

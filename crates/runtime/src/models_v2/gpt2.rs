@@ -11,26 +11,28 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// GPT-2 model configuration
-model_config!(GPT2Config {
-    vocab_size: usize = 50257,
-    hidden_size: usize = 768,
-    intermediate_size: usize = 3072,
-    num_hidden_layers: usize = 12,
-    num_attention_heads: usize = 12,
-    num_key_value_heads: usize = 12,
-    hidden_act: String = "gelu".to_string(),
-    max_position_embeddings: usize = 1024,
-    initializer_range: f32 = 0.02,
-    layer_norm_eps: f32 = 1e-5,
-    use_cache: bool = true,
-    pad_token_id: i64 = 50256,
-    bos_token_id: i64 = 50256,
-    eos_token_id: i64 = 50256,
-    tie_word_embeddings: bool = true,
-    attention_dropout: f32 = 0.1,
-    residual_dropout: f32 = 0.1,
-});
+model_config!(
+    /// GPT-2 model configuration
+    GPT2Config {
+        vocab_size: usize = 50257,
+        hidden_size: usize = 768,
+        intermediate_size: usize = 3072,
+        num_hidden_layers: usize = 12,
+        num_attention_heads: usize = 12,
+        num_key_value_heads: usize = 12,
+        hidden_act: String = "gelu".to_string(),
+        max_position_embeddings: usize = 1024,
+        initializer_range: f32 = 0.02,
+        layer_norm_eps: f32 = 1e-5,
+        use_cache: bool = true,
+        pad_token_id: i64 = 50256,
+        bos_token_id: i64 = 50256,
+        eos_token_id: i64 = 50256,
+        tie_word_embeddings: bool = true,
+        attention_dropout: f32 = 0.1,
+        residual_dropout: f32 = 0.1,
+    }
+);
 
 impl GPT2Config {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -332,7 +334,7 @@ impl Model for GPT2ModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -394,9 +396,9 @@ impl GPT2Layer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.ln_1 = self.ln_1.to_device(device)?;
         self.ln_2 = self.ln_2.to_device(device)?;
         Ok(())
@@ -490,7 +492,7 @@ impl GPT2Attention {
         ops_fn::matmul(&attn_output, &self.c_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.c_attn = self.c_attn.to_device(device)?;
         self.c_proj = self.c_proj.to_device(device)?;
         Ok(())
@@ -519,7 +521,7 @@ impl GPT2MLP {
         ops_fn::matmul(&activated, &self.c_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.c_fc = self.c_fc.to_device(device)?;
         self.c_proj = self.c_proj.to_device(device)?;
         Ok(())

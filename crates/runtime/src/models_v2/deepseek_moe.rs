@@ -279,7 +279,7 @@ impl Model for DeepSeekMoEModelV2 {
         self.norm = self.norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -335,9 +335,9 @@ impl DeepSeekMoELayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -434,7 +434,7 @@ impl DeepSeekAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.o_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -559,13 +559,13 @@ impl DeepSeekMoEBlock {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.router = self.router.to_device(device)?;
         for expert in &mut self.shared_experts {
-            expert.to_device(device)?;
+            expert.move_to_device(device)?;
         }
         for expert in &mut self.routed_experts {
-            expert.to_device(device)?;
+            expert.move_to_device(device)?;
         }
         Ok(())
     }
@@ -587,7 +587,7 @@ impl DeepSeekExpert {
         ops_fn::matmul(&h, &self.down_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

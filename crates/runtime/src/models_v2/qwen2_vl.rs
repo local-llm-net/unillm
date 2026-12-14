@@ -13,39 +13,41 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Qwen2-VL model configuration
-model_config!(Qwen2VLConfig {
-    // Language model config
-    vocab_size: usize = 151936,
-    hidden_size: usize = 3584,
-    intermediate_size: usize = 18944,
-    num_hidden_layers: usize = 28,
-    num_attention_heads: usize = 28,
-    num_key_value_heads: usize = 4,
-    max_position_embeddings: usize = 32768,
-    rms_norm_eps: f32 = 1e-6,
-    rope_theta: f32 = 1000000.0,
-    tie_word_embeddings: bool = false,
+model_config!(
+    /// Qwen2-VL model configuration
+    Qwen2VLConfig {
+        // Language model config
+        vocab_size: usize = 151936,
+        hidden_size: usize = 3584,
+        intermediate_size: usize = 18944,
+        num_hidden_layers: usize = 28,
+        num_attention_heads: usize = 28,
+        num_key_value_heads: usize = 4,
+        max_position_embeddings: usize = 32768,
+        rms_norm_eps: f32 = 1e-6,
+        rope_theta: f32 = 1000000.0,
+        tie_word_embeddings: bool = false,
 
-    // Vision encoder config
-    vision_hidden_size: usize = 1280,
-    vision_intermediate_size: usize = 5120,
-    vision_num_hidden_layers: usize = 32,
-    vision_num_attention_heads: usize = 16,
-    vision_patch_size: usize = 14,
-    vision_image_size: usize = 448,
-    vision_temporal_patch_size: usize = 2,
+        // Vision encoder config
+        vision_hidden_size: usize = 1280,
+        vision_intermediate_size: usize = 5120,
+        vision_num_hidden_layers: usize = 32,
+        vision_num_attention_heads: usize = 16,
+        vision_patch_size: usize = 14,
+        vision_image_size: usize = 448,
+        vision_temporal_patch_size: usize = 2,
 
-    // Projector config
-    projector_hidden_size: usize = 0, // 0 = auto: hidden_size
+        // Projector config
+        projector_hidden_size: usize = 0, // 0 = auto: hidden_size
 
-    // Special tokens
-    pad_token_id: i64 = 151643,
-    bos_token_id: i64 = 151643,
-    eos_token_id: i64 = 151645,
-    image_token_id: i64 = 151655,
-    video_token_id: i64 = 151656,
-});
+        // Special tokens
+        pad_token_id: i64 = 151643,
+        bos_token_id: i64 = 151643,
+        eos_token_id: i64 = 151645,
+        image_token_id: i64 = 151655,
+        video_token_id: i64 = 151656,
+    }
+);
 
 impl Qwen2VLConfig {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -86,15 +88,11 @@ pub struct Qwen2VisionEncoder {
     patch_embed: PatchEmbedding3D,
     blocks: Vec<VisionTransformerBlock>,
     merger: VisionMerger,
-    config: Qwen2VLConfig,
 }
 
 /// 3D patch embedding for spatial + temporal
 pub struct PatchEmbedding3D {
     proj: Tensor,
-    temporal_patch_size: usize,
-    patch_size: usize,
-    hidden_size: usize,
 }
 
 /// Vision transformer block
@@ -122,8 +120,6 @@ pub struct VisionMLP {
 /// Vision merger to reduce tokens
 pub struct VisionMerger {
     mlp: Vec<Tensor>,
-    hidden_size: usize,
-    target_hidden_size: usize,
 }
 
 /// Projector to align vision and text
@@ -202,7 +198,6 @@ impl Model for Qwen2VLModelV2 {
             ModelInputs::Multimodal {
                 input_ids,
                 pixel_values,
-                attention_mask,
                 ..
             } => {
                 // Encode images if provided
@@ -342,9 +337,9 @@ impl Model for Qwen2VLModelV2 {
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.device = device.clone();
-        self.vision_encoder.to_device(device)?;
-        self.projector.to_device(device)?;
-        self.language_model.to_device(device)?;
+        self.vision_encoder.move_to_device(device)?;
+        self.projector.move_to_device(device)?;
+        self.language_model.move_to_device(device)?;
         Ok(())
     }
 }
@@ -353,8 +348,8 @@ impl Qwen2VLModelV2 {
     fn merge_embeddings(
         &self,
         text_embeds: &Tensor,
-        image_embeds: &Tensor,
-        input_ids: &Tensor,
+        _image_embeds: &Tensor,
+        _input_ids: &Tensor,
     ) -> Result<Tensor> {
         // Find image token positions and replace with image embeddings
         // For now, return text embeddings (placeholder implementation)
@@ -377,7 +372,6 @@ impl Qwen2VisionEncoder {
             patch_embed,
             blocks,
             merger,
-            config: config.clone(),
         })
     }
 
@@ -403,12 +397,12 @@ impl Qwen2VisionEncoder {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.patch_embed.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.patch_embed.move_to_device(device)?;
         for block in &mut self.blocks {
-            block.to_device(device)?;
+            block.move_to_device(device)?;
         }
-        self.merger.to_device(device)?;
+        self.merger.move_to_device(device)?;
         Ok(())
     }
 }
@@ -425,19 +419,12 @@ impl PatchEmbedding3D {
             device,
         )?;
 
-        Ok(Self {
-            proj,
-            temporal_patch_size: config.vision_temporal_patch_size,
-            patch_size: config.vision_patch_size,
-            hidden_size: config.vision_hidden_size,
-        })
+        Ok(Self { proj })
     }
 
     fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
         // pixel_values: [batch, channels, frames, height, width]
         // Convert to patches and project
-        let shape = pixel_values.shape();
-        let batch_size = shape[0];
 
         // Flatten patches and project
         let flat = pixel_values.to_candle()?.flatten(1, 4)?;
@@ -456,7 +443,7 @@ impl PatchEmbedding3D {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.proj = self.proj.to_device(device)?;
         Ok(())
     }
@@ -505,11 +492,11 @@ impl VisionTransformerBlock {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.norm1 = self.norm1.to_device(device)?;
         self.norm2 = self.norm2.to_device(device)?;
-        self.attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -595,7 +582,7 @@ impl VisionAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.qkv = self.qkv.to_device(device)?;
         self.proj = self.proj.to_device(device)?;
         Ok(())
@@ -637,7 +624,7 @@ impl VisionMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.fc1 = self.fc1.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         Ok(())
@@ -662,11 +649,7 @@ impl VisionMerger {
             )?,
         ];
 
-        Ok(Self {
-            mlp,
-            hidden_size,
-            target_hidden_size,
-        })
+        Ok(Self { mlp })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -690,7 +673,7 @@ impl VisionMerger {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         for w in &mut self.mlp {
             *w = w.to_device(device)?;
         }
@@ -733,7 +716,7 @@ impl Qwen2VLProjector {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.linear1 = self.linear1.to_device(device)?;
         self.linear2 = self.linear2.to_device(device)?;
         Ok(())
@@ -810,14 +793,14 @@ impl Qwen2VLLanguageModel {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.embed_tokens = self.embed_tokens.to_device(device)?;
         self.norm = self.norm.to_device(device)?;
         if !self.config.tie_word_embeddings {
             self.lm_head = self.lm_head.to_device(device)?;
         }
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -867,11 +850,11 @@ impl Qwen2VLDecoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -1010,7 +993,7 @@ impl Qwen2VLAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -1068,7 +1051,7 @@ impl Qwen2VLMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

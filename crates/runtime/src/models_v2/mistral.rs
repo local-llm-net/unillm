@@ -87,7 +87,6 @@ pub struct MistralAttention {
     num_key_value_heads: usize,
     head_dim: usize,
     scale: f32,
-    sliding_window: usize,
 }
 
 pub struct MistralMLP {
@@ -307,7 +306,7 @@ impl Model for MistralModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -668,9 +667,9 @@ impl MistralLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -761,7 +760,6 @@ impl MistralAttention {
             num_key_value_heads,
             head_dim,
             scale,
-            sliding_window: config.sliding_window,
         })
     }
 
@@ -862,11 +860,7 @@ impl MistralAttention {
         let causal_mask = {
             let mut mask_data = vec![0.0f32; seq_len * seq_len];
             for i in 0..seq_len {
-                let window_start = if i > sliding_window {
-                    i - sliding_window
-                } else {
-                    0
-                };
+                let window_start = i.saturating_sub(sliding_window);
                 for j in 0..seq_len {
                     if j > i || j < window_start {
                         mask_data[i * seq_len + j] = f32::NEG_INFINITY;
@@ -1001,11 +995,7 @@ impl MistralAttention {
             let mut mask_data = vec![0.0f32; new_seq_len * total_seq_len];
             for i in 0..new_seq_len {
                 let query_pos = position_offset + i;
-                let window_start = if query_pos > sliding_window {
-                    query_pos - sliding_window
-                } else {
-                    0
-                };
+                let window_start = query_pos.saturating_sub(sliding_window);
                 for j in 0..total_seq_len {
                     if j > query_pos || j < window_start {
                         mask_data[i * total_seq_len + j] = f32::NEG_INFINITY;
@@ -1033,7 +1023,7 @@ impl MistralAttention {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -1098,7 +1088,7 @@ impl MistralMLP {
         }
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

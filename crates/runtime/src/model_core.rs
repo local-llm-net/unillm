@@ -4,7 +4,7 @@
 //! model implementations build upon. It defines clean interfaces that
 //! hide implementation complexity.
 
-use crate::tensor_core::{DataType, Device, Tensor};
+use crate::tensor_core::{Device, Tensor};
 use anyhow::Result;
 use candle_core::quantized::QMatMul;
 use serde::{Deserialize, Serialize};
@@ -394,6 +394,12 @@ impl ModelRegistry {
     /// Check if architecture is supported
     pub fn supports(&self, architecture: &str) -> bool {
         self.factories.contains_key(architecture)
+    }
+}
+
+impl Default for ModelRegistry {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -860,11 +866,26 @@ impl MoEExpert {
 // ============================================================================
 
 /// Helper macro for creating model configurations
+///
+/// Outer attributes (including `///` doc comments) placed before the config
+/// name inside the invocation are forwarded to the generated struct:
+///
+/// ```ignore
+/// model_config!(
+///     /// Documentation for the generated config struct
+///     MyConfig {
+///         vocab_size: usize = 32000,
+///         hidden_size: usize = 4096,
+///         num_hidden_layers: usize = 32,
+///     }
+/// );
+/// ```
 #[macro_export]
 macro_rules! model_config {
-    ($name:ident {
+    ($(#[$meta:meta])* $name:ident {
         $($field:ident: $type:ty = $default:expr),* $(,)?
     }) => {
+        $(#[$meta])*
         #[derive(Debug, Clone, Serialize, Deserialize)]
         pub struct $name {
             $(pub $field: $type,)*
@@ -891,6 +912,11 @@ macro_rules! model_config {
                 self.hidden_size
             }
 
+            // By convention `num_layers()` reports `num_hidden_layers`. Some
+            // configs (e.g. `T5Config`) also have an unrelated public
+            // `num_layers` field, which clippy mistakes for a misnamed getter;
+            // renaming that field would break the public config API.
+            #[allow(clippy::misnamed_getters)]
             fn num_layers(&self) -> usize {
                 self.num_hidden_layers
             }

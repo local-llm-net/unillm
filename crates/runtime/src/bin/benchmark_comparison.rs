@@ -101,8 +101,6 @@ async fn main() -> Result<()> {
     // Check what to run
     #[cfg(feature = "benchmark")]
     let run_llama_cpp = !args.unillm_only;
-    #[cfg(not(feature = "benchmark"))]
-    let run_llama_cpp = false;
 
     let run_unillm = {
         #[cfg(feature = "benchmark")]

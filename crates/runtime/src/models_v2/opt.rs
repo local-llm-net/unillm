@@ -290,7 +290,7 @@ impl Model for OPTModelV2 {
         self.final_layer_norm = self.final_layer_norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for l in &mut self.layers {
-            l.to_device(device)?;
+            l.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -381,8 +381,8 @@ impl OPTLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
         self.fc1 = self.fc1.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         self.self_attn_layer_norm = self.self_attn_layer_norm.to_device(device)?;
@@ -459,7 +459,7 @@ impl OPTAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.out_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;

@@ -13,30 +13,32 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Mamba model configuration using the model_config macro
-model_config!(MambaConfig {
-    vocab_size: usize = 50280,
-    hidden_size: usize = 768,      // d_model
-    num_hidden_layers: usize = 24, // n_layer
-    d_state: usize = 16,           // State dimension for SSM
-    d_conv: usize = 4,             // Convolution kernel size
-    expand: usize = 2,             // Expansion factor for d_inner
-    dt_rank: usize = 0,            // Delta time rank (0 = auto: ceil(d_model/16))
-    d_inner: usize = 0,            // Inner dimension (0 = auto: d_model * expand)
-    dt_scale: f32 = 1.0,
-    dt_min: f32 = 0.001,
-    dt_max: f32 = 0.1,
-    dt_init_floor: f32 = 1e-4,
-    conv_bias: bool = true,
-    bias: bool = false,
-    layer_norm_epsilon: f32 = 1e-5,
-    rms_norm: bool = true,
-    initializer_range: f32 = 0.02,
-    tie_embeddings: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 0,
-    eos_token_id: i64 = 0,
-});
+model_config!(
+    /// Mamba model configuration using the model_config macro
+    MambaConfig {
+        vocab_size: usize = 50280,
+        hidden_size: usize = 768,      // d_model
+        num_hidden_layers: usize = 24, // n_layer
+        d_state: usize = 16,           // State dimension for SSM
+        d_conv: usize = 4,             // Convolution kernel size
+        expand: usize = 2,             // Expansion factor for d_inner
+        dt_rank: usize = 0,            // Delta time rank (0 = auto: ceil(d_model/16))
+        d_inner: usize = 0,            // Inner dimension (0 = auto: d_model * expand)
+        dt_scale: f32 = 1.0,
+        dt_min: f32 = 0.001,
+        dt_max: f32 = 0.1,
+        dt_init_floor: f32 = 1e-4,
+        conv_bias: bool = true,
+        bias: bool = false,
+        layer_norm_epsilon: f32 = 1e-5,
+        rms_norm: bool = true,
+        initializer_range: f32 = 0.02,
+        tie_embeddings: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 0,
+        eos_token_id: i64 = 0,
+    }
+);
 
 impl MambaConfig {
     /// Create MambaConfig from GGUF model configuration
@@ -367,7 +369,7 @@ impl Model for MambaModelV2 {
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.device = device.clone();
-        self.backbone.to_device(device)?;
+        self.backbone.move_to_device(device)?;
         if !self.config.tie_embeddings {
             self.lm_head = self.lm_head.to_device(device)?;
         }
@@ -462,11 +464,11 @@ impl MambaBackbone {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.embeddings = self.embeddings.to_device(device)?;
         self.norm_f = self.norm_f.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -539,9 +541,9 @@ impl MambaBlock {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.norm = self.norm.to_device(device)?;
-        self.mixer.to_device(device)?;
+        self.mixer.move_to_device(device)?;
         Ok(())
     }
 }
@@ -1017,7 +1019,7 @@ impl MambaMixer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.in_proj = self.in_proj.to_device(device)?;
         self.conv1d_weight = self.conv1d_weight.to_device(device)?;
         if let Some(ref mut bias) = self.conv1d_bias {

@@ -125,7 +125,6 @@ impl LLaVAVisionEmbeddings {
         let batch_size = shape[0];
         let hidden_size = self.config.vision_hidden_size;
         let num_patches = self.config.num_patches();
-        let seq_len = num_patches + 1; // patches + CLS token
 
         // In a real implementation, we would:
         // 1. Apply Conv2d to extract patch embeddings
@@ -177,7 +176,7 @@ impl LLaVAVisionEmbeddings {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.patch_embedding_weight = self.patch_embedding_weight.to_device(device)?;
         self.patch_embedding_bias = self.patch_embedding_bias.to_device(device)?;
         self.class_embedding = self.class_embedding.to_device(device)?;
@@ -281,7 +280,7 @@ impl LLaVAVisionAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -323,7 +322,7 @@ impl LLaVAVisionMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.fc1 = self.fc1.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         Ok(())
@@ -379,11 +378,11 @@ impl LLaVAVisionLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.layer_norm1 = self.layer_norm1.to_device(device)?;
         self.layer_norm2 = self.layer_norm2.to_device(device)?;
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -428,9 +427,9 @@ impl LLaVAVisionEncoder {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -496,9 +495,9 @@ impl LLaVAVisionTower {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.embeddings.to_device(device)?;
-        self.encoder.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.embeddings.move_to_device(device)?;
+        self.encoder.move_to_device(device)?;
         self.post_layernorm = self.post_layernorm.to_device(device)?;
         Ok(())
     }
@@ -639,7 +638,7 @@ impl LLaVAMultiModalProjector {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         if let Some(ref mut w) = self.linear {
             *w = w.to_device(device)?;
         }
@@ -829,7 +828,7 @@ impl LLaVALanguageAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -889,7 +888,7 @@ impl LLaVALanguageMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;
@@ -956,11 +955,11 @@ impl LLaVALanguageLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -1047,12 +1046,12 @@ impl LLaVALanguageModel {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.embed_tokens = self.embed_tokens.to_device(device)?;
         self.norm = self.norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -1333,9 +1332,9 @@ impl Model for LLaVAModelV2 {
     }
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.vision_tower.to_device(device)?;
-        self.mm_projector.to_device(device)?;
-        self.language_model.to_device(device)?;
+        self.vision_tower.move_to_device(device)?;
+        self.mm_projector.move_to_device(device)?;
+        self.language_model.move_to_device(device)?;
         self.device = device.clone();
         Ok(())
     }
@@ -1356,10 +1355,7 @@ impl LLaVAModelV2 {
         let text_candle = text_embeds.to_candle()?;
         let image_candle = image_features.to_candle()?;
 
-        let batch_size = text_candle.dims()[0];
         let text_seq_len = text_candle.dims()[1];
-        let hidden_size = text_candle.dims()[2];
-        let image_seq_len = image_candle.dims()[1];
 
         // Find image token positions
         let input_flat = input_candle.flatten_all()?;

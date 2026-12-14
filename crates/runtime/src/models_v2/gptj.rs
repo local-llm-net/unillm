@@ -11,26 +11,28 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// GPT-J model configuration
-model_config!(GPTJConfig {
-    vocab_size: usize = 50400,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 16384,
-    num_hidden_layers: usize = 28,
-    num_attention_heads: usize = 16,
-    num_key_value_heads: usize = 16,
-    hidden_act: String = "gelu".to_string(),
-    max_position_embeddings: usize = 2048,
-    initializer_range: f32 = 0.02,
-    layer_norm_eps: f32 = 1e-5,
-    use_cache: bool = true,
-    pad_token_id: i64 = 50256,
-    bos_token_id: i64 = 50256,
-    eos_token_id: i64 = 50256,
-    tie_word_embeddings: bool = true,
-    rope_theta: f32 = 10000.0,
-    rotary_dim: usize = 64,
-});
+model_config!(
+    /// GPT-J model configuration
+    GPTJConfig {
+        vocab_size: usize = 50400,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 16384,
+        num_hidden_layers: usize = 28,
+        num_attention_heads: usize = 16,
+        num_key_value_heads: usize = 16,
+        hidden_act: String = "gelu".to_string(),
+        max_position_embeddings: usize = 2048,
+        initializer_range: f32 = 0.02,
+        layer_norm_eps: f32 = 1e-5,
+        use_cache: bool = true,
+        pad_token_id: i64 = 50256,
+        bos_token_id: i64 = 50256,
+        eos_token_id: i64 = 50256,
+        tie_word_embeddings: bool = true,
+        rope_theta: f32 = 10000.0,
+        rotary_dim: usize = 64,
+    }
+);
 
 impl GPTJConfig {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -271,7 +273,7 @@ impl Model for GPTJModelV2 {
         self.ln_f = self.ln_f.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -324,9 +326,9 @@ impl GPTJLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.ln_1 = self.ln_1.to_device(device)?;
         Ok(())
     }
@@ -455,7 +457,7 @@ impl GPTJAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.o_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -486,7 +488,7 @@ impl GPTJMLP {
         ops_fn::matmul(&h, &self.fc_out)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.fc_in = self.fc_in.to_device(device)?;
         self.fc_out = self.fc_out.to_device(device)?;
         Ok(())

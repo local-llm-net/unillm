@@ -387,7 +387,7 @@ impl Model for MiniCPMModelV2 {
             *lm_head = lm_head.to_device(device)?;
         }
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -458,11 +458,11 @@ impl MiniCPMDecoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -638,7 +638,7 @@ impl MiniCPMAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -709,7 +709,7 @@ impl MiniCPMMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

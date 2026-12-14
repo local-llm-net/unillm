@@ -1,9 +1,9 @@
 //! Greedy sampler implementation
 
 use ndarray::{ArrayViewD, Axis};
-use std::f32;
 
 /// Greedy sampler that selects the token with the highest probability
+#[derive(Default)]
 pub struct GreedySampler;
 
 impl GreedySampler {

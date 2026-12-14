@@ -14,27 +14,29 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// InternLM model configuration using the model_config macro
-model_config!(InternLMConfig {
-    vocab_size: usize = 103168,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 11008,
-    num_hidden_layers: usize = 32,
-    num_attention_heads: usize = 32,
-    num_key_value_heads: usize = 8,
-    hidden_act: String = "silu".to_string(),
-    max_position_embeddings: usize = 2048,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-6,
-    use_cache: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 1,
-    eos_token_id: i64 = 2,
-    tie_word_embeddings: bool = false,
-    rope_theta: f32 = 10000.0,
-    attention_dropout: f32 = 0.0,
-    bias: bool = false,
-});
+model_config!(
+    /// InternLM model configuration using the model_config macro
+    InternLMConfig {
+        vocab_size: usize = 103168,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 11008,
+        num_hidden_layers: usize = 32,
+        num_attention_heads: usize = 32,
+        num_key_value_heads: usize = 8,
+        hidden_act: String = "silu".to_string(),
+        max_position_embeddings: usize = 2048,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-6,
+        use_cache: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 1,
+        eos_token_id: i64 = 2,
+        tie_word_embeddings: bool = false,
+        rope_theta: f32 = 10000.0,
+        attention_dropout: f32 = 0.0,
+        bias: bool = false,
+    }
+);
 
 impl InternLMConfig {
     /// Create InternLMConfig from GGUF model configuration
@@ -343,7 +345,7 @@ impl Model for InternLMModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -477,9 +479,9 @@ impl InternLMLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -724,7 +726,7 @@ impl InternLMAttention {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         if let Some(wqkv) = &self.wqkv {
             self.wqkv = Some(wqkv.to_device(device)?);
         }
@@ -794,7 +796,7 @@ impl InternLMMLP {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.w1 = self.w1.to_device(device)?;
         self.w2 = self.w2.to_device(device)?;
         self.w3 = self.w3.to_device(device)?;

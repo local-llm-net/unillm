@@ -14,7 +14,7 @@ use crate::model_core::GenerationConfig;
 use crate::service::{FinishReason, InferenceService};
 
 use axum::{
-    extract::State,
+    extract::{Path, State},
     http::StatusCode,
     response::{
         sse::{Event, Sse},
@@ -404,6 +404,7 @@ pub fn create_router(state: SharedState) -> Router {
         .route("/v1/chat/completions", post(chat_completions))
         .route("/v1/completions", post(completions))
         .route("/v1/models", get(list_models))
+        .route("/v1/models/{model}", get(model_detail))
         .route("/v1/engines/generate", post(engine_generate))
         .route("/health", get(health))
         .with_state(state)
@@ -434,10 +435,19 @@ async fn list_models(State(state): State<SharedState>) -> Json<ModelListResponse
     })
 }
 
-/// Enhanced /v1/models/:model endpoint — returns detailed model info
-async fn model_detail(State(state): State<SharedState>) -> Json<ModelDetail> {
+/// Enhanced /v1/models/{model} endpoint — returns detailed model info
+async fn model_detail(
+    State(state): State<SharedState>,
+    Path(model): Path<String>,
+) -> Result<Json<ModelDetail>, (StatusCode, String)> {
     let m = &state.model_meta;
-    Json(ModelDetail {
+    if model != m.id {
+        return Err((
+            StatusCode::NOT_FOUND,
+            format!("The model '{}' does not exist", model),
+        ));
+    }
+    Ok(Json(ModelDetail {
         id: m.id.clone(),
         object: m.object.clone(),
         created: m.created,
@@ -445,7 +455,7 @@ async fn model_detail(State(state): State<SharedState>) -> Json<ModelDetail> {
         architecture: m.architecture.clone(),
         context_size: m.context_size,
         eos_token_id: m.eos_token_id,
-    })
+    }))
 }
 
 fn finish_reason_str(reason: &FinishReason) -> String {

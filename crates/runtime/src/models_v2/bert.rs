@@ -216,10 +216,10 @@ impl Model for BertModelV2 {
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.device = device.clone();
-        self.embeddings.to_device(device)?;
-        self.encoder.to_device(device)?;
+        self.embeddings.move_to_device(device)?;
+        self.encoder.move_to_device(device)?;
         if let Some(ref mut pooler) = self.pooler {
-            pooler.to_device(device)?;
+            pooler.move_to_device(device)?;
         }
         Ok(())
     }
@@ -368,7 +368,7 @@ impl BertEmbeddings {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.word_embeddings = self.word_embeddings.to_device(device)?;
         self.position_embeddings = self.position_embeddings.to_device(device)?;
         self.token_type_embeddings = self.token_type_embeddings.to_device(device)?;
@@ -405,9 +405,9 @@ impl BertEncoder {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -437,10 +437,10 @@ impl BertLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.attention.to_device(device)?;
-        self.intermediate.to_device(device)?;
-        self.output.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.attention.move_to_device(device)?;
+        self.intermediate.move_to_device(device)?;
+        self.output.move_to_device(device)?;
         Ok(())
     }
 }
@@ -464,9 +464,9 @@ impl BertAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attention.to_device(device)?;
-        self.output.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attention.move_to_device(device)?;
+        self.output.move_to_device(device)?;
         Ok(())
     }
 }
@@ -612,7 +612,7 @@ impl BertSelfAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.query = self.query.to_device(device)?;
         self.query_bias = self.query_bias.to_device(device)?;
         self.key = self.key.to_device(device)?;
@@ -689,7 +689,7 @@ impl BertSelfOutput {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense = self.dense.to_device(device)?;
         self.dense_bias = self.dense_bias.to_device(device)?;
         self.layer_norm_weight = self.layer_norm_weight.to_device(device)?;
@@ -744,7 +744,7 @@ impl BertIntermediate {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense = self.dense.to_device(device)?;
         self.dense_bias = self.dense_bias.to_device(device)?;
         Ok(())
@@ -817,7 +817,7 @@ impl BertOutput {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense = self.dense.to_device(device)?;
         self.dense_bias = self.dense_bias.to_device(device)?;
         self.layer_norm_weight = self.layer_norm_weight.to_device(device)?;
@@ -884,7 +884,7 @@ impl BertPooler {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense = self.dense.to_device(device)?;
         self.dense_bias = self.dense_bias.to_device(device)?;
         Ok(())

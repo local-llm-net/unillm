@@ -10,37 +10,39 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Whisper model configuration using the model_config macro
-model_config!(WhisperConfig {
-    vocab_size: usize = 51865,
-    d_model: usize = 512,
-    encoder_layers: usize = 6,
-    decoder_layers: usize = 6,
-    encoder_attention_heads: usize = 8,
-    decoder_attention_heads: usize = 8,
-    encoder_ffn_dim: usize = 2048,
-    decoder_ffn_dim: usize = 2048,
-    dropout: f32 = 0.0,
-    attention_dropout: f32 = 0.0,
-    activation_dropout: f32 = 0.0,
-    activation_function: String = "gelu".to_string(),
-    init_std: f32 = 0.02,
-    layer_norm_eps: f32 = 1e-5,
-    scale_embedding: bool = false,
-    use_cache: bool = true,
-    is_encoder_decoder: bool = true,
-    pad_token_id: i64 = 50257,
-    bos_token_id: i64 = 50258,
-    eos_token_id: i64 = 50257,
-    decoder_start_token_id: i64 = 50258,
-    // Whisper specific
-    max_source_positions: usize = 1500,
-    max_target_positions: usize = 448,
-    num_mel_bins: usize = 80,
-    // Required by model_config macro but not used directly
-    num_hidden_layers: usize = 6,
-    hidden_size: usize = 512,
-});
+model_config!(
+    /// Whisper model configuration using the model_config macro
+    WhisperConfig {
+        vocab_size: usize = 51865,
+        d_model: usize = 512,
+        encoder_layers: usize = 6,
+        decoder_layers: usize = 6,
+        encoder_attention_heads: usize = 8,
+        decoder_attention_heads: usize = 8,
+        encoder_ffn_dim: usize = 2048,
+        decoder_ffn_dim: usize = 2048,
+        dropout: f32 = 0.0,
+        attention_dropout: f32 = 0.0,
+        activation_dropout: f32 = 0.0,
+        activation_function: String = "gelu".to_string(),
+        init_std: f32 = 0.02,
+        layer_norm_eps: f32 = 1e-5,
+        scale_embedding: bool = false,
+        use_cache: bool = true,
+        is_encoder_decoder: bool = true,
+        pad_token_id: i64 = 50257,
+        bos_token_id: i64 = 50258,
+        eos_token_id: i64 = 50257,
+        decoder_start_token_id: i64 = 50258,
+        // Whisper specific
+        max_source_positions: usize = 1500,
+        max_target_positions: usize = 448,
+        num_mel_bins: usize = 80,
+        // Required by model_config macro but not used directly
+        num_hidden_layers: usize = 6,
+        hidden_size: usize = 512,
+    }
+);
 
 impl WhisperConfig {
     /// Create WhisperConfig from GGUF model configuration
@@ -158,7 +160,6 @@ pub struct WhisperAttention {
     num_heads: usize,
     head_dim: usize,
     scale: f32,
-    is_causal: bool, // True for decoder self-attention
 }
 
 impl Model for WhisperModelV2 {
@@ -205,7 +206,7 @@ impl Model for WhisperModelV2 {
         match inputs {
             ModelInputs::Audio {
                 input_features,
-                attention_mask,
+                attention_mask: _,
             } => {
                 // Encoder forward: process mel spectrogram
                 let encoder_outputs = self.encoder.forward(input_features)?;
@@ -287,8 +288,8 @@ impl Model for WhisperModelV2 {
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.device = device.clone();
-        self.encoder.to_device(device)?;
-        self.decoder.to_device(device)?;
+        self.encoder.move_to_device(device)?;
+        self.decoder.move_to_device(device)?;
         self.proj_out = self.proj_out.to_device(device)?;
         Ok(())
     }
@@ -367,7 +368,7 @@ impl WhisperEncoder {
     fn new(config: &WhisperConfig, device: &Device) -> Result<Self> {
         let mut layers = Vec::new();
         for _ in 0..config.encoder_layers {
-            layers.push(WhisperEncoderLayer::new(config, device, false)?); // bidirectional
+            layers.push(WhisperEncoderLayer::new(config, device)?);
         }
 
         // Conv1D: [out_channels, in_channels, kernel_size]
@@ -445,9 +446,6 @@ impl WhisperEncoder {
         // conv2: kernel=3, stride=2, padding=1 (halves length)
 
         let input = mel_spectrogram.to_candle()?;
-        let shape = input.dims();
-        let (batch_size, n_mels, n_frames) = (shape[0], shape[1], shape[2]);
-        let d_model = self.config.d_model;
 
         // For simplicity, implement conv1d as a series of operations
         // In practice, this should use optimized conv1d kernel
@@ -580,7 +578,7 @@ impl WhisperEncoder {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.conv1_weight = self.conv1_weight.to_device(device)?;
         self.conv1_bias = self.conv1_bias.to_device(device)?;
         self.conv2_weight = self.conv2_weight.to_device(device)?;
@@ -591,7 +589,7 @@ impl WhisperEncoder {
             *b = b.to_device(device)?;
         }
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -690,7 +688,7 @@ impl WhisperDecoder {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.embed_tokens = self.embed_tokens.to_device(device)?;
         self.embed_positions = self.embed_positions.to_device(device)?;
         self.layer_norm = self.layer_norm.to_device(device)?;
@@ -698,14 +696,14 @@ impl WhisperDecoder {
             *b = b.to_device(device)?;
         }
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
 }
 
 impl WhisperEncoderLayer {
-    fn new(config: &WhisperConfig, device: &Device, is_causal: bool) -> Result<Self> {
+    fn new(config: &WhisperConfig, device: &Device) -> Result<Self> {
         let head_dim = config.encoder_head_dim();
 
         Ok(Self {
@@ -714,7 +712,6 @@ impl WhisperEncoderLayer {
                 config.encoder_attention_heads,
                 head_dim,
                 device,
-                is_causal,
             )?,
             self_attn_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             self_attn_layer_norm_bias: None,
@@ -810,7 +807,7 @@ impl WhisperEncoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.self_attn_layer_norm = self.self_attn_layer_norm.to_device(device)?;
         if let Some(ref mut b) = self.self_attn_layer_norm_bias {
             *b = b.to_device(device)?;
@@ -823,7 +820,7 @@ impl WhisperEncoderLayer {
         self.fc1_bias = self.fc1_bias.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         self.fc2_bias = self.fc2_bias.to_device(device)?;
-        self.self_attn.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
         Ok(())
     }
 }
@@ -839,7 +836,6 @@ impl WhisperDecoderLayer {
                 config.decoder_attention_heads,
                 head_dim,
                 device,
-                true, // causal
             )?,
             self_attn_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             self_attn_layer_norm_bias: None,
@@ -849,7 +845,6 @@ impl WhisperDecoderLayer {
                 config.decoder_attention_heads,
                 head_dim,
                 device,
-                false, // not causal for cross-attention
             )?,
             encoder_attn_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             encoder_attn_layer_norm_bias: None,
@@ -972,7 +967,7 @@ impl WhisperDecoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.self_attn_layer_norm = self.self_attn_layer_norm.to_device(device)?;
         if let Some(ref mut b) = self.self_attn_layer_norm_bias {
             *b = b.to_device(device)?;
@@ -989,20 +984,14 @@ impl WhisperDecoderLayer {
         self.fc1_bias = self.fc1_bias.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         self.fc2_bias = self.fc2_bias.to_device(device)?;
-        self.self_attn.to_device(device)?;
-        self.encoder_attn.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
+        self.encoder_attn.move_to_device(device)?;
         Ok(())
     }
 }
 
 impl WhisperAttention {
-    fn new(
-        d_model: usize,
-        num_heads: usize,
-        head_dim: usize,
-        device: &Device,
-        is_causal: bool,
-    ) -> Result<Self> {
+    fn new(d_model: usize, num_heads: usize, head_dim: usize, device: &Device) -> Result<Self> {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         Ok(Self {
@@ -1017,7 +1006,6 @@ impl WhisperAttention {
             num_heads,
             head_dim,
             scale,
-            is_causal,
         })
     }
 
@@ -1162,7 +1150,7 @@ impl WhisperAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.k_proj = self.k_proj.to_device(device)?;
         if let Some(ref mut b) = self.k_proj_bias {
             *b = b.to_device(device)?;

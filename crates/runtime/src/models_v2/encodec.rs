@@ -80,22 +80,24 @@ pub struct EncodecResidualUnit {
 pub struct EncodecConv1d {
     weight: Tensor,
     bias: Option<Tensor>,
-    in_channels: usize,
     out_channels: usize,
-    kernel_size: usize,
     stride: usize,
     padding: usize,
 }
 
 pub struct EncodecConvTranspose1d {
+    // The placeholder `forward()` upsamples without applying the learned
+    // kernel yet, so the weight is loaded but not read.
+    #[allow(dead_code)]
     weight: Tensor,
     bias: Option<Tensor>,
-    in_channels: usize,
     out_channels: usize,
-    kernel_size: usize,
     stride: usize,
 }
 
+// `forward()` is currently a pass-through, so the LSTM weights are allocated
+// but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct EncodecLSTM {
     weight_ih: Tensor,
     weight_hh: Tensor,
@@ -107,8 +109,6 @@ pub struct EncodecLSTM {
 
 pub struct ResidualVectorQuantizer {
     codebooks: Vec<Tensor>, // [num_codebooks, codebook_size, codebook_dim]
-    codebook_size: usize,
-    codebook_dim: usize,
     num_codebooks: usize,
 }
 
@@ -131,7 +131,7 @@ impl Model for EncodecModelV2 {
         })
     }
 
-    fn from_weights(config: EncodecConfig, weights: ModelWeights) -> Result<Self> {
+    fn from_weights(config: EncodecConfig, _weights: ModelWeights) -> Result<Self> {
         let model = Self::new(config)?;
         // Weight loading would be implemented here
         Ok(model)
@@ -144,7 +144,7 @@ impl Model for EncodecModelV2 {
                 let encoded = self.encoder.forward(input_features)?;
 
                 // Quantize: continuous latents -> discrete codes
-                let (quantized, codes) = self.quantizer.forward(&encoded)?;
+                let (quantized, _codes) = self.quantizer.forward(&encoded)?;
 
                 // Decode: discrete codes -> reconstructed audio
                 let decoded = self.decoder.forward(&quantized)?;
@@ -446,9 +446,7 @@ impl EncodecConv1d {
         Ok(Self {
             weight,
             bias,
-            in_channels,
             out_channels,
-            kernel_size,
             stride,
             padding,
         })
@@ -487,9 +485,7 @@ impl EncodecConvTranspose1d {
         Ok(Self {
             weight,
             bias,
-            in_channels,
             out_channels,
-            kernel_size,
             stride,
         })
     }
@@ -497,7 +493,6 @@ impl EncodecConvTranspose1d {
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
         // Simplified transposed conv - would use proper conv_transpose1d in full impl
         let input_candle = input.to_candle()?;
-        let weight_candle = self.weight.to_candle()?;
 
         // For now, use conv with modified dimensions (placeholder)
         // Real implementation would use conv_transpose1d kernel
@@ -560,8 +555,6 @@ impl ResidualVectorQuantizer {
 
         Ok(Self {
             codebooks,
-            codebook_size: config.codebook_size,
-            codebook_dim: config.codebook_dim,
             num_codebooks: config.num_codebooks,
         })
     }

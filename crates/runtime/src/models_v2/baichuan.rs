@@ -13,28 +13,30 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Baichuan model configuration using the model_config macro
-model_config!(BaichuanConfig {
-    vocab_size: usize = 64000,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 11008,
-    num_hidden_layers: usize = 32,
-    num_attention_heads: usize = 32,
-    num_key_value_heads: usize = 32,
-    hidden_act: String = "silu".to_string(),
-    max_position_embeddings: usize = 4096,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-6,
-    use_cache: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 1,
-    eos_token_id: i64 = 2,
-    tie_word_embeddings: bool = false,
-    // Baichuan specific - using ALiBi instead of RoPE
-    use_alibi: bool = true,
-    model_max_length: usize = 4096,
-    z_loss_weight: f32 = 0.0,
-});
+model_config!(
+    /// Baichuan model configuration using the model_config macro
+    BaichuanConfig {
+        vocab_size: usize = 64000,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 11008,
+        num_hidden_layers: usize = 32,
+        num_attention_heads: usize = 32,
+        num_key_value_heads: usize = 32,
+        hidden_act: String = "silu".to_string(),
+        max_position_embeddings: usize = 4096,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-6,
+        use_cache: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 1,
+        eos_token_id: i64 = 2,
+        tie_word_embeddings: bool = false,
+        // Baichuan specific - using ALiBi instead of RoPE
+        use_alibi: bool = true,
+        model_max_length: usize = 4096,
+        z_loss_weight: f32 = 0.0,
+    }
+);
 
 impl BaichuanConfig {
     /// Create BaichuanConfig from GGUF model configuration
@@ -336,7 +338,7 @@ impl Model for BaichuanModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -417,9 +419,9 @@ impl BaichuanLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -473,7 +475,7 @@ fn build_alibi_bias(
     // Create position difference matrix: -|i - j| for all positions
     let mut bias_data = Vec::with_capacity(num_heads * seq_len * seq_len);
 
-    for (_head_idx, &slope) in slopes.iter().enumerate() {
+    for &slope in slopes.iter() {
         for i in 0..seq_len {
             for j in 0..seq_len {
                 // ALiBi bias: -|query_pos - key_pos| * slope
@@ -646,7 +648,7 @@ impl BaichuanAttention {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.w_pack = self.w_pack.to_device(device)?;
         self.o_proj = self.o_proj.to_device(device)?;
         Ok(())
@@ -705,7 +707,7 @@ impl BaichuanMLP {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

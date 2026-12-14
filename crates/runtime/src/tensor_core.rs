@@ -395,7 +395,7 @@ impl Tensor {
     pub fn from_candle(candle_tensor: CandleTensor) -> Self {
         let shape = candle_tensor.dims().to_vec();
         let dtype = DataType::from_candle(candle_tensor.dtype());
-        let device = Device::from_candle(&candle_tensor.device());
+        let device = Device::from_candle(candle_tensor.device());
         let storage = Arc::new(CandleStorage::new(candle_tensor));
         Self {
             data: storage,
@@ -659,6 +659,12 @@ impl TensorDispatcher {
     }
 }
 
+impl Default for TensorDispatcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TensorOps for TensorDispatcher {
     fn matmul(&self, a: &Tensor, b: &Tensor) -> Result<Tensor> {
         let ops = self.get_ops(&[a, b]);
@@ -873,9 +879,21 @@ impl CpuTensorOpsImpl {
     }
 }
 
+impl Default for CpuTensorOpsImpl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl GpuTensorOpsImpl {
     pub fn new() -> Self {
         Self
+    }
+}
+
+impl Default for GpuTensorOpsImpl {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -1227,9 +1245,9 @@ impl TensorOps for CpuTensorOpsImpl {
                 indexed.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
                 // Take top k
-                for i in 0..k {
-                    all_values.push(indexed[i].1);
-                    all_indices.push(indexed[i].0 as i64);
+                for &(idx, val) in &indexed[..k] {
+                    all_values.push(val);
+                    all_indices.push(idx as i64);
                 }
             }
 
@@ -1268,9 +1286,9 @@ impl TensorOps for CpuTensorOpsImpl {
                     indexed
                         .sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
-                    for i in 0..k {
-                        all_values.push(indexed[i].1);
-                        all_indices.push(indexed[i].0 as i64);
+                    for &(idx, val) in &indexed[..k] {
+                        all_values.push(val);
+                        all_indices.push(idx as i64);
                     }
                 }
             }
@@ -1559,7 +1577,7 @@ static TENSOR_OPS: std::sync::OnceLock<TensorDispatcher> = std::sync::OnceLock::
 
 /// Get global tensor operations
 pub fn ops() -> &'static TensorDispatcher {
-    TENSOR_OPS.get_or_init(|| TensorDispatcher::new())
+    TENSOR_OPS.get_or_init(TensorDispatcher::new)
 }
 
 /// Basic GPU implementation of tensor operations

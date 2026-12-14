@@ -41,9 +41,9 @@ pub struct Tokenizer {
 }
 
 enum TokenizerBackend {
-    HuggingFace(HfTokenizer),
+    HuggingFace(Box<HfTokenizer>),
     Basic(BasicTokenizer),
-    GGUF(GGUFTokenizerImpl),
+    Gguf(GGUFTokenizerImpl),
 }
 
 impl Tokenizer {
@@ -65,7 +65,7 @@ impl Tokenizer {
         let special_tokens = Self::extract_special_tokens(&hf_tokenizer);
 
         Ok(Self {
-            inner: TokenizerBackend::HuggingFace(hf_tokenizer),
+            inner: TokenizerBackend::HuggingFace(Box::new(hf_tokenizer)),
             special_tokens,
         })
     }
@@ -89,7 +89,7 @@ impl Tokenizer {
         let special_tokens = impl_tokenizer.special_tokens.clone();
 
         Ok(Self {
-            inner: TokenizerBackend::GGUF(impl_tokenizer),
+            inner: TokenizerBackend::Gguf(impl_tokenizer),
             special_tokens,
         })
     }
@@ -178,7 +178,7 @@ impl Tokenizer {
                 }
             }
             TokenizerBackend::Basic(basic) => basic.encode(text),
-            TokenizerBackend::GGUF(gguf) => gguf.encode(text),
+            TokenizerBackend::Gguf(gguf) => gguf.encode(text),
         }
     }
 
@@ -215,7 +215,7 @@ impl Tokenizer {
                 }
                 ids
             }
-            TokenizerBackend::GGUF(gguf) => {
+            TokenizerBackend::Gguf(gguf) => {
                 let mut ids = gguf.encode_raw(text);
                 if add_bos {
                     ids.insert(0, self.special_tokens.bos_token_id);
@@ -233,7 +233,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.decode(token_ids, true).unwrap_or_default(),
             TokenizerBackend::Basic(basic) => basic.decode(token_ids),
-            TokenizerBackend::GGUF(gguf) => gguf.decode(token_ids),
+            TokenizerBackend::Gguf(gguf) => gguf.decode(token_ids),
         }
     }
 
@@ -242,7 +242,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.decode(token_ids, false).unwrap_or_default(),
             TokenizerBackend::Basic(basic) => basic.decode(token_ids),
-            TokenizerBackend::GGUF(gguf) => gguf.decode_raw(token_ids),
+            TokenizerBackend::Gguf(gguf) => gguf.decode_raw(token_ids),
         }
     }
 
@@ -251,7 +251,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.get_vocab_size(true),
             TokenizerBackend::Basic(basic) => basic.vocab_size(),
-            TokenizerBackend::GGUF(gguf) => gguf.vocab_size(),
+            TokenizerBackend::Gguf(gguf) => gguf.vocab_size(),
         }
     }
 
@@ -261,7 +261,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.decode(&[token_id], true).unwrap_or_default(),
             TokenizerBackend::Basic(basic) => basic.decode(&[token_id]),
-            TokenizerBackend::GGUF(gguf) => gguf.decode_single(token_id),
+            TokenizerBackend::Gguf(gguf) => gguf.decode_single(token_id),
         }
     }
 
@@ -295,7 +295,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.token_to_id(token).is_some(),
             TokenizerBackend::Basic(basic) => basic.contains_token(token),
-            TokenizerBackend::GGUF(gguf) => gguf.contains_token(token),
+            TokenizerBackend::Gguf(gguf) => gguf.contains_token(token),
         }
     }
 
@@ -304,7 +304,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.token_to_id(token),
             TokenizerBackend::Basic(basic) => basic.token_to_id(token),
-            TokenizerBackend::GGUF(gguf) => gguf.token_to_id(token),
+            TokenizerBackend::Gguf(gguf) => gguf.token_to_id(token),
         }
     }
 
@@ -313,7 +313,7 @@ impl Tokenizer {
         match &self.inner {
             TokenizerBackend::HuggingFace(hf) => hf.id_to_token(id),
             TokenizerBackend::Basic(basic) => basic.id_to_token(id).map(|s| s.to_string()),
-            TokenizerBackend::GGUF(gguf) => gguf.id_to_token(id).map(|s| s.to_string()),
+            TokenizerBackend::Gguf(gguf) => gguf.id_to_token(id).map(|s| s.to_string()),
         }
     }
 }
@@ -425,10 +425,12 @@ impl BasicTokenizer {
                 let is_whitespace = token.chars().all(|c| c.is_whitespace());
                 let is_punctuation = token.chars().all(|c| c.is_ascii_punctuation());
 
-                if !result.is_empty() && !is_whitespace && !is_punctuation {
-                    if !last_was_char || !is_single_char {
-                        result.push(' ');
-                    }
+                if !result.is_empty()
+                    && !is_whitespace
+                    && !is_punctuation
+                    && (!last_was_char || !is_single_char)
+                {
+                    result.push(' ');
                 }
 
                 result.push_str(token);
@@ -466,13 +468,7 @@ impl BasicTokenizer {
         let mut current_word = String::new();
 
         for ch in text.chars() {
-            if ch.is_whitespace() {
-                if !current_word.is_empty() {
-                    tokens.push(current_word.clone());
-                    current_word.clear();
-                }
-                tokens.push(ch.to_string());
-            } else if ch.is_ascii_punctuation() {
+            if ch.is_whitespace() || ch.is_ascii_punctuation() {
                 if !current_word.is_empty() {
                     tokens.push(current_word.clone());
                     current_word.clear();
@@ -493,11 +489,8 @@ impl BasicTokenizer {
 
 /// GGUF-based tokenizer implementation with proper BPE encoding
 struct GGUFTokenizerImpl {
-    tokens: Vec<String>,
     token_to_id: HashMap<String, u32>,
     id_to_token: HashMap<u32, String>,
-    /// BPE merge scores from GGUF metadata (lower = higher priority merge)
-    scores: Vec<f32>,
     /// Precomputed merge scores: (token_a, token_b) -> (merged_token_id, score)
     merge_map: HashMap<(u32, u32), (u32, f32)>,
     special_tokens: SpecialTokens,
@@ -558,10 +551,8 @@ impl GGUFTokenizerImpl {
         }
 
         Self {
-            tokens: gguf_tokenizer.tokens.clone(),
             token_to_id,
             id_to_token,
-            scores,
             merge_map,
             special_tokens,
             vocab_size,

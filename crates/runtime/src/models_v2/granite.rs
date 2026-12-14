@@ -11,27 +11,29 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Granite model configuration
-model_config!(GraniteConfig {
-    vocab_size: usize = 32000,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 11008,
-    num_hidden_layers: usize = 32,
-    num_attention_heads: usize = 32,
-    num_key_value_heads: usize = 8,
-    hidden_act: String = "silu".to_string(),
-    max_position_embeddings: usize = 8192,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-5,
-    use_cache: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 1,
-    eos_token_id: i64 = 2,
-    tie_word_embeddings: bool = false,
-    rope_theta: f32 = 10000.0,
-    attention_multiplier: f32 = 1.0,
-    residual_multiplier: f32 = 1.0,
-});
+model_config!(
+    /// Granite model configuration
+    GraniteConfig {
+        vocab_size: usize = 32000,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 11008,
+        num_hidden_layers: usize = 32,
+        num_attention_heads: usize = 32,
+        num_key_value_heads: usize = 8,
+        hidden_act: String = "silu".to_string(),
+        max_position_embeddings: usize = 8192,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-5,
+        use_cache: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 1,
+        eos_token_id: i64 = 2,
+        tie_word_embeddings: bool = false,
+        rope_theta: f32 = 10000.0,
+        attention_multiplier: f32 = 1.0,
+        residual_multiplier: f32 = 1.0,
+    }
+);
 
 impl GraniteConfig {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -278,7 +280,7 @@ impl Model for GraniteModelV2 {
         self.norm = self.norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -359,9 +361,9 @@ impl GraniteLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -459,7 +461,7 @@ impl GraniteAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.o_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -494,7 +496,7 @@ impl GraniteMLP {
         let h = ops_fn::mul(&ops_fn::silu(&gate)?, &up)?;
         ops_fn::matmul(&h, &self.down_proj)
     }
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

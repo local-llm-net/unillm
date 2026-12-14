@@ -120,7 +120,6 @@ pub struct CLIPVisionTransformer {
 pub struct CLIPTextEmbeddings {
     token_embedding: Tensor,
     position_embedding: Tensor,
-    config: CLIPConfig,
 }
 
 /// Vision embeddings: patch + class + position
@@ -134,7 +133,6 @@ pub struct CLIPVisionEmbeddings {
 /// Shared encoder structure for both text and vision
 pub struct CLIPEncoder {
     layers: Vec<CLIPEncoderLayer>,
-    is_causal: bool,
 }
 
 /// Single encoder layer
@@ -145,7 +143,6 @@ pub struct CLIPEncoderLayer {
     mlp: CLIPMLP,
     layer_norm2: Tensor,
     layer_norm2_bias: Option<Tensor>,
-    hidden_size: usize,
 }
 
 /// Multi-head attention
@@ -169,8 +166,6 @@ pub struct CLIPMLP {
     fc1_bias: Option<Tensor>,
     fc2: Tensor,
     fc2_bias: Option<Tensor>,
-    hidden_size: usize,
-    intermediate_size: usize,
 }
 
 impl Model for CLIPModelV2 {
@@ -196,7 +191,6 @@ impl Model for CLIPModelV2 {
         )?;
 
         // Learned temperature parameter (logit_scale = log(1/0.07) initially)
-        let logit_scale_data = vec![config.projection_dim as f32 * 0.01]; // Small init
         let logit_scale = Tensor::from_f32_slice(&[2.6592], &[1], &device)?; // ln(1/0.07)
 
         Ok(Self {
@@ -357,8 +351,8 @@ impl Model for CLIPModelV2 {
         self.text_projection = self.text_projection.to_device(device)?;
         self.visual_projection = self.visual_projection.to_device(device)?;
         self.logit_scale = self.logit_scale.to_device(device)?;
-        self.text_model.to_device(device)?;
-        self.vision_model.to_device(device)?;
+        self.text_model.move_to_device(device)?;
+        self.vision_model.move_to_device(device)?;
         Ok(())
     }
 }
@@ -417,7 +411,7 @@ impl CLIPModelV2 {
     }
 
     /// Pool text features by taking the EOS token position
-    fn pool_text_features(&self, hidden_states: &Tensor, input_ids: &Tensor) -> Result<Tensor> {
+    fn pool_text_features(&self, hidden_states: &Tensor, _input_ids: &Tensor) -> Result<Tensor> {
         // In CLIP, text features are pooled from the EOS token position
         // For simplicity, we take the last token in each sequence
         let candle_hidden = hidden_states.to_candle()?;
@@ -491,13 +485,13 @@ impl CLIPTextTransformer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.final_layer_norm = self.final_layer_norm.to_device(device)?;
         if let Some(ref mut b) = self.final_layer_norm_bias {
             *b = b.to_device(device)?;
         }
-        self.embeddings.to_device(device)?;
-        self.encoder.to_device(device)?;
+        self.embeddings.move_to_device(device)?;
+        self.encoder.move_to_device(device)?;
         Ok(())
     }
 }
@@ -572,7 +566,7 @@ impl CLIPVisionTransformer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.pre_layernorm = self.pre_layernorm.to_device(device)?;
         self.post_layernorm = self.post_layernorm.to_device(device)?;
         if let Some(ref mut b) = self.pre_layernorm_bias {
@@ -581,8 +575,8 @@ impl CLIPVisionTransformer {
         if let Some(ref mut b) = self.post_layernorm_bias {
             *b = b.to_device(device)?;
         }
-        self.embeddings.to_device(device)?;
-        self.encoder.to_device(device)?;
+        self.embeddings.move_to_device(device)?;
+        self.encoder.move_to_device(device)?;
         Ok(())
     }
 }
@@ -604,7 +598,6 @@ impl CLIPTextEmbeddings {
                 DataType::Float32,
                 device,
             )?,
-            config: config.clone(),
         })
     }
 
@@ -639,7 +632,7 @@ impl CLIPTextEmbeddings {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.token_embedding = self.token_embedding.to_device(device)?;
         self.position_embedding = self.position_embedding.to_device(device)?;
         Ok(())
@@ -732,7 +725,7 @@ impl CLIPVisionEmbeddings {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.patch_embedding = self.patch_embedding.to_device(device)?;
         self.class_embedding = self.class_embedding.to_device(device)?;
         self.position_embedding = self.position_embedding.to_device(device)?;
@@ -755,10 +748,7 @@ impl CLIPEncoder {
                 device,
             )?);
         }
-        Ok(Self {
-            layers,
-            is_causal: true,
-        })
+        Ok(Self { layers })
     }
 
     fn new_vision(config: &CLIPConfig, device: &Device) -> Result<Self> {
@@ -771,10 +761,7 @@ impl CLIPEncoder {
                 device,
             )?);
         }
-        Ok(Self {
-            layers,
-            is_causal: false,
-        })
+        Ok(Self { layers })
     }
 
     fn forward(&self, hidden_states: &Tensor, is_causal: bool) -> Result<Tensor> {
@@ -792,9 +779,9 @@ impl CLIPEncoder {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -804,7 +791,7 @@ impl CLIPEncoderLayer {
     fn new(
         hidden_size: usize,
         num_heads: usize,
-        layer_norm_eps: f32,
+        _layer_norm_eps: f32,
         device: &Device,
     ) -> Result<Self> {
         let intermediate_size = hidden_size * 4;
@@ -816,7 +803,6 @@ impl CLIPEncoderLayer {
             mlp: CLIPMLP::new(hidden_size, intermediate_size, device)?,
             layer_norm2: ops_fn::zeros(&[hidden_size], DataType::Float32, device)?,
             layer_norm2_bias: None,
-            hidden_size,
         })
     }
 
@@ -862,7 +848,7 @@ impl CLIPEncoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.layer_norm1 = self.layer_norm1.to_device(device)?;
         self.layer_norm2 = self.layer_norm2.to_device(device)?;
         if let Some(ref mut b) = self.layer_norm1_bias {
@@ -871,8 +857,8 @@ impl CLIPEncoderLayer {
         if let Some(ref mut b) = self.layer_norm2_bias {
             *b = b.to_device(device)?;
         }
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -1033,7 +1019,7 @@ impl CLIPAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -1065,8 +1051,6 @@ impl CLIPMLP {
             fc1_bias: None,
             fc2: ops_fn::zeros(&[intermediate_size, hidden_size], DataType::Float32, device)?,
             fc2_bias: None,
-            hidden_size,
-            intermediate_size,
         })
     }
 
@@ -1117,7 +1101,7 @@ impl CLIPMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.fc1 = self.fc1.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
         if let Some(ref mut b) = self.fc1_bias {

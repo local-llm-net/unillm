@@ -13,39 +13,41 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Jamba model configuration using the model_config macro
-model_config!(JambaConfig {
-    vocab_size: usize = 65536,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 14336,
-    num_hidden_layers: usize = 32,
-    num_attention_heads: usize = 32,
-    num_key_value_heads: usize = 8,
-    hidden_act: String = "silu".to_string(),
-    max_position_embeddings: usize = 262144,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-6,
-    use_cache: bool = true,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 1,
-    eos_token_id: i64 = 2,
-    tie_word_embeddings: bool = false,
-    rope_theta: f32 = 10000.0,
-    attention_dropout: f32 = 0.0,
-    // Mamba parameters
-    d_state: usize = 16,
-    d_conv: usize = 4,
-    expand: usize = 2,
-    // MoE parameters
-    num_experts: usize = 16,
-    num_experts_per_tok: usize = 2,
-    // Hybrid architecture parameters
-    attn_layer_period: usize = 8, // Attention layer every N layers
-    attn_layer_offset: usize = 4, // Offset for first attention layer
-    use_mamba_preprocessing: bool = true,
-    mamba_d_inner: usize = 0, // 0 = auto: hidden_size * expand
-    mamba_dt_rank: usize = 0, // 0 = auto: ceil(hidden_size/16)
-});
+model_config!(
+    /// Jamba model configuration using the model_config macro
+    JambaConfig {
+        vocab_size: usize = 65536,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 14336,
+        num_hidden_layers: usize = 32,
+        num_attention_heads: usize = 32,
+        num_key_value_heads: usize = 8,
+        hidden_act: String = "silu".to_string(),
+        max_position_embeddings: usize = 262144,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-6,
+        use_cache: bool = true,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 1,
+        eos_token_id: i64 = 2,
+        tie_word_embeddings: bool = false,
+        rope_theta: f32 = 10000.0,
+        attention_dropout: f32 = 0.0,
+        // Mamba parameters
+        d_state: usize = 16,
+        d_conv: usize = 4,
+        expand: usize = 2,
+        // MoE parameters
+        num_experts: usize = 16,
+        num_experts_per_tok: usize = 2,
+        // Hybrid architecture parameters
+        attn_layer_period: usize = 8, // Attention layer every N layers
+        attn_layer_offset: usize = 4, // Offset for first attention layer
+        use_mamba_preprocessing: bool = true,
+        mamba_d_inner: usize = 0, // 0 = auto: hidden_size * expand
+        mamba_dt_rank: usize = 0, // 0 = auto: ceil(hidden_size/16)
+    }
+);
 
 impl JambaConfig {
     /// Create JambaConfig from GGUF model configuration
@@ -66,7 +68,7 @@ impl JambaConfig {
 
     /// Check if layer at index should use attention (vs Mamba)
     pub fn is_attention_layer(&self, layer_idx: usize) -> bool {
-        (layer_idx + self.attn_layer_offset) % self.attn_layer_period == 0
+        (layer_idx + self.attn_layer_offset).is_multiple_of(self.attn_layer_period)
     }
 
     /// Get the effective Mamba d_inner dimension
@@ -99,6 +101,10 @@ pub struct JambaModelV2 {
 }
 
 /// Layer type enum for Jamba hybrid architecture
+// Boxing the larger `Mamba` variant would change the public variant payload
+// types (a breaking change for downstream pattern matches), so the size
+// difference is accepted here.
+#[allow(clippy::large_enum_variant)]
 pub enum JambaLayerType {
     Mamba(JambaMambaBlock),
     Attention(JambaAttentionBlock),
@@ -146,7 +152,6 @@ pub struct JambaAttentionBlock {
 pub struct JambaMoE {
     router: Tensor,
     experts: Vec<JambaExpert>,
-    num_experts: usize,
     num_experts_per_tok: usize,
 }
 
@@ -349,7 +354,7 @@ impl Model for JambaModelV2 {
         self.norm = self.norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         Ok(())
     }
@@ -436,16 +441,16 @@ impl JambaLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_layernorm = self.post_layernorm.to_device(device)?;
 
         match &mut self.layer_type {
-            JambaLayerType::Mamba(mamba) => mamba.to_device(device)?,
-            JambaLayerType::Attention(attn) => attn.to_device(device)?,
+            JambaLayerType::Mamba(mamba) => mamba.move_to_device(device)?,
+            JambaLayerType::Attention(attn) => attn.move_to_device(device)?,
         }
 
-        self.moe.to_device(device)?;
+        self.moe.move_to_device(device)?;
         Ok(())
     }
 }
@@ -669,7 +674,7 @@ impl JambaMambaBlock {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.in_proj = self.in_proj.to_device(device)?;
         self.conv1d_weight = self.conv1d_weight.to_device(device)?;
         if let Some(ref mut bias) = self.conv1d_bias {
@@ -851,7 +856,7 @@ impl JambaAttentionBlock {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -876,7 +881,6 @@ impl JambaMoE {
         Ok(Self {
             router,
             experts,
-            num_experts: config.num_experts,
             num_experts_per_tok: config.num_experts_per_tok,
         })
     }
@@ -954,10 +958,10 @@ impl JambaMoE {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.router = self.router.to_device(device)?;
         for expert in &mut self.experts {
-            expert.to_device(device)?;
+            expert.move_to_device(device)?;
         }
         Ok(())
     }
@@ -1020,7 +1024,7 @@ impl JambaExpert {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

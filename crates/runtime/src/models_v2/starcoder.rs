@@ -11,24 +11,26 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// StarCoder model configuration
-model_config!(StarCoderConfig {
-    vocab_size: usize = 49152,
-    hidden_size: usize = 6144,
-    intermediate_size: usize = 24576,
-    num_hidden_layers: usize = 40,
-    num_attention_heads: usize = 48,
-    num_key_value_heads: usize = 1, // MQA: single KV head
-    hidden_act: String = "gelu_new".to_string(),
-    max_position_embeddings: usize = 8192,
-    initializer_range: f32 = 0.02,
-    layer_norm_eps: f32 = 1e-5,
-    use_cache: bool = true,
-    pad_token_id: i64 = 49152,
-    bos_token_id: i64 = 49152,
-    eos_token_id: i64 = 0,
-    tie_word_embeddings: bool = true,
-});
+model_config!(
+    /// StarCoder model configuration
+    StarCoderConfig {
+        vocab_size: usize = 49152,
+        hidden_size: usize = 6144,
+        intermediate_size: usize = 24576,
+        num_hidden_layers: usize = 40,
+        num_attention_heads: usize = 48,
+        num_key_value_heads: usize = 1, // MQA: single KV head
+        hidden_act: String = "gelu_new".to_string(),
+        max_position_embeddings: usize = 8192,
+        initializer_range: f32 = 0.02,
+        layer_norm_eps: f32 = 1e-5,
+        use_cache: bool = true,
+        pad_token_id: i64 = 49152,
+        bos_token_id: i64 = 49152,
+        eos_token_id: i64 = 0,
+        tie_word_embeddings: bool = true,
+    }
+);
 
 impl StarCoderConfig {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -247,7 +249,7 @@ impl Model for StarCoderModelV2 {
         self.ln_f = self.ln_f.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -299,9 +301,9 @@ impl StarCoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.ln_1 = self.ln_1.to_device(device)?;
         self.ln_2 = self.ln_2.to_device(device)?;
         Ok(())
@@ -377,7 +379,7 @@ impl StarCoderAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.c_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.c_attn = self.c_attn.to_device(device)?;
         self.c_proj = self.c_proj.to_device(device)?;
         Ok(())
@@ -404,7 +406,7 @@ impl StarCoderMLP {
         let h = ops_fn::gelu(&h)?;
         ops_fn::matmul(&h, &self.c_proj)
     }
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.c_fc = self.c_fc.to_device(device)?;
         self.c_proj = self.c_proj.to_device(device)?;
         Ok(())

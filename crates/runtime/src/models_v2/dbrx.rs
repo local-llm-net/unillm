@@ -272,7 +272,7 @@ impl Model for DbrxModelV2 {
         self.norm = self.norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
         self.device = device.clone();
         Ok(())
@@ -322,9 +322,9 @@ impl DbrxLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.moe.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.moe.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -413,7 +413,7 @@ impl DbrxAttention {
         ops_fn::matmul(&Tensor::from_candle(out), &self.o_proj)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.qkv_proj = self.qkv_proj.to_device(device)?;
         self.o_proj = self.o_proj.to_device(device)?;
         Ok(())
@@ -491,10 +491,10 @@ impl DbrxMoE {
         output.reshape(&[batch_size, seq_len, hidden_size])
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.router = self.router.to_device(device)?;
         for expert in &mut self.experts {
-            expert.to_device(device)?;
+            expert.move_to_device(device)?;
         }
         Ok(())
     }
@@ -526,7 +526,7 @@ impl DbrxExpert {
         let h = ops_fn::mul(&ops_fn::silu(&gate)?, &up)?;
         ops_fn::matmul(&h, &self.down_proj)
     }
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

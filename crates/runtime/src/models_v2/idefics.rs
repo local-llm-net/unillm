@@ -41,7 +41,7 @@ impl IdeficsConfig {
     }
 
     pub fn is_cross_attention_layer(&self, layer_idx: usize) -> bool {
-        layer_idx % self.cross_attention_frequency == 0
+        layer_idx.is_multiple_of(self.cross_attention_frequency)
     }
 }
 

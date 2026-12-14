@@ -37,11 +37,16 @@ impl FlorenceConfig {
 pub struct FlorenceModelV2 {
     config: FlorenceConfig,
     device: Device,
+    // Image path not yet wired into forward(); see the vision encoder types.
+    #[allow(dead_code)]
     vision_tower: FlorenceVisionTower,
     language_model: FlorenceLanguageModel,
     projector: Tensor,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct FlorenceVisionTower {
     patch_embed: Tensor,
     pos_embed: Tensor,
@@ -50,6 +55,9 @@ pub struct FlorenceVisionTower {
     hidden_size: usize,
 }
 
+// The image path is not wired into forward() yet, so these weights are
+// allocated but never read. The type is public API, so it is kept as-is.
+#[allow(dead_code)]
 pub struct FlorenceVisionBlock {
     norm1: Tensor,
     attn_qkv: Tensor,

@@ -13,19 +13,21 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// RWKV-4 model configuration
-model_config!(Rwkv4Config {
-    vocab_size: usize = 50277,
-    hidden_size: usize = 768, // d_model
-    num_hidden_layers: usize = 12,
-    intermediate_size: usize = 0, // 0 = auto: hidden_size * 4
-    layer_norm_epsilon: f32 = 1e-5,
-    rescale_every: usize = 6, // Rescale every N layers for numerical stability
-    tie_word_embeddings: bool = false,
-    pad_token_id: i64 = 0,
-    bos_token_id: i64 = 0,
-    eos_token_id: i64 = 0,
-});
+model_config!(
+    /// RWKV-4 model configuration
+    Rwkv4Config {
+        vocab_size: usize = 50277,
+        hidden_size: usize = 768, // d_model
+        num_hidden_layers: usize = 12,
+        intermediate_size: usize = 0, // 0 = auto: hidden_size * 4
+        layer_norm_epsilon: f32 = 1e-5,
+        rescale_every: usize = 6, // Rescale every N layers for numerical stability
+        tie_word_embeddings: bool = false,
+        pad_token_id: i64 = 0,
+        bos_token_id: i64 = 0,
+        eos_token_id: i64 = 0,
+    }
+);
 
 impl Rwkv4Config {
     pub fn from_gguf_config(gguf: &crate::weight_loader_core::GGUFModelConfig) -> Self {
@@ -82,8 +84,6 @@ pub struct Rwkv4TimeMixing {
     value: Tensor,      // W_v [hidden_size, hidden_size]
     receptance: Tensor, // W_r [hidden_size, hidden_size]
     output: Tensor,     // W_o [hidden_size, hidden_size]
-
-    hidden_size: usize,
 }
 
 /// RWKV-4 Channel Mixing (FFN-like)
@@ -94,9 +94,6 @@ pub struct Rwkv4ChannelMixing {
     key: Tensor,        // [hidden_size, intermediate_size]
     value: Tensor,      // [intermediate_size, hidden_size]
     receptance: Tensor, // [hidden_size, hidden_size]
-
-    hidden_size: usize,
-    intermediate_size: usize,
 }
 
 /// RWKV state for generation
@@ -335,7 +332,7 @@ impl Model for Rwkv4ModelV2 {
         self.ln_out = self.ln_out.to_device(device)?;
         self.head = self.head.to_device(device)?;
         for block in &mut self.blocks {
-            block.to_device(device)?;
+            block.move_to_device(device)?;
         }
         Ok(())
     }
@@ -380,7 +377,9 @@ impl Rwkv4Block {
             let x = ops_fn::add(&x, &cm_out)?;
 
             // Rescale for numerical stability
-            let x = if self.rescale_every > 0 && (self.layer_idx + 1) % self.rescale_every == 0 {
+            let x = if self.rescale_every > 0
+                && (self.layer_idx + 1).is_multiple_of(self.rescale_every)
+            {
                 ops_fn::scale(&x, 0.5)?
             } else {
                 x
@@ -411,7 +410,7 @@ impl Rwkv4Block {
         let x = ops_fn::add(&x, &cm_out)?;
 
         // Rescale
-        if self.rescale_every > 0 && (self.layer_idx + 1) % self.rescale_every == 0 {
+        if self.rescale_every > 0 && (self.layer_idx + 1).is_multiple_of(self.rescale_every) {
             ops_fn::scale(&x, 0.5)
         } else {
             Ok(x)
@@ -434,11 +433,11 @@ impl Rwkv4Block {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.ln1 = self.ln1.to_device(device)?;
         self.ln2 = self.ln2.to_device(device)?;
-        self.time_mixing.to_device(device)?;
-        self.channel_mixing.to_device(device)?;
+        self.time_mixing.move_to_device(device)?;
+        self.channel_mixing.move_to_device(device)?;
         Ok(())
     }
 }
@@ -457,7 +456,6 @@ impl Rwkv4TimeMixing {
             value: ops_fn::zeros(&[hidden_size, hidden_size], DataType::Float32, device)?,
             receptance: ops_fn::zeros(&[hidden_size, hidden_size], DataType::Float32, device)?,
             output: ops_fn::zeros(&[hidden_size, hidden_size], DataType::Float32, device)?,
-            hidden_size,
         })
     }
 
@@ -500,7 +498,6 @@ impl Rwkv4TimeMixing {
         let r_sigmoid = candle_nn::ops::sigmoid(&r)?;
 
         // WKV computation (simplified - no state)
-        let w = self.time_decay.to_candle()?.neg()?.exp()?;
         let u = self.time_first.to_candle()?;
 
         let wkv = {
@@ -627,7 +624,7 @@ impl Rwkv4TimeMixing {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.time_decay = self.time_decay.to_device(device)?;
         self.time_first = self.time_first.to_device(device)?;
         self.time_mix_k = self.time_mix_k.to_device(device)?;
@@ -652,8 +649,6 @@ impl Rwkv4ChannelMixing {
             key: ops_fn::zeros(&[hidden_size, intermediate_size], DataType::Float32, device)?,
             value: ops_fn::zeros(&[intermediate_size, hidden_size], DataType::Float32, device)?,
             receptance: ops_fn::zeros(&[hidden_size, hidden_size], DataType::Float32, device)?,
-            hidden_size,
-            intermediate_size,
         })
     }
 
@@ -762,7 +757,7 @@ impl Rwkv4ChannelMixing {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.time_mix_k = self.time_mix_k.to_device(device)?;
         self.time_mix_r = self.time_mix_r.to_device(device)?;
         self.key = self.key.to_device(device)?;

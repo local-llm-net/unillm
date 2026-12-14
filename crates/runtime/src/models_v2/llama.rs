@@ -16,26 +16,28 @@ use candle_nn::Module;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Llama model configuration using the model_config macro
-model_config!(LlamaConfig {
-    vocab_size: usize = 32000,
-    hidden_size: usize = 4096,
-    intermediate_size: usize = 11008,
-    num_hidden_layers: usize = 32,
-    num_attention_heads: usize = 32,
-    num_key_value_heads: usize = 32, // Changed from Option<usize>
-    hidden_act: String = "silu".to_string(),
-    max_position_embeddings: usize = 2048,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-6,
-    use_cache: bool = true,
-    pad_token_id: i64 = 0, // Changed from Option<i64>
-    bos_token_id: i64 = 1, // Changed from Option<i64>
-    eos_token_id: i64 = 2, // Changed from Option<i64>
-    tie_word_embeddings: bool = false,
-    rope_theta: f32 = 10000.0,
-    attention_bias: bool = false,
-});
+model_config!(
+    /// Llama model configuration using the model_config macro
+    LlamaConfig {
+        vocab_size: usize = 32000,
+        hidden_size: usize = 4096,
+        intermediate_size: usize = 11008,
+        num_hidden_layers: usize = 32,
+        num_attention_heads: usize = 32,
+        num_key_value_heads: usize = 32, // Changed from Option<usize>
+        hidden_act: String = "silu".to_string(),
+        max_position_embeddings: usize = 2048,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-6,
+        use_cache: bool = true,
+        pad_token_id: i64 = 0, // Changed from Option<i64>
+        bos_token_id: i64 = 1, // Changed from Option<i64>
+        eos_token_id: i64 = 2, // Changed from Option<i64>
+        tie_word_embeddings: bool = false,
+        rope_theta: f32 = 10000.0,
+        attention_bias: bool = false,
+    }
+);
 
 impl LlamaConfig {
     /// Create LlamaConfig from GGUF model configuration
@@ -389,7 +391,7 @@ impl Model for LlamaModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -879,9 +881,9 @@ impl LlamaLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.mlp.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -898,8 +900,6 @@ fn apply_rope(
     head_dim: usize,
     rope_theta: f32,
 ) -> Result<(candle_core::Tensor, candle_core::Tensor)> {
-    use candle_core::{DType, Device};
-
     let device = q.device();
 
     // Compute inverse frequencies: 1 / (theta^(2i/d)) for i in [0, d/2)
@@ -1390,7 +1390,7 @@ impl LlamaAttention {
         }
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -1553,7 +1553,7 @@ impl LlamaMLP {
         }
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

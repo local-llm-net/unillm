@@ -75,7 +75,6 @@ pub struct T5Block {
     self_attention: T5LayerSelfAttention,
     cross_attention: Option<T5LayerCrossAttention>,
     ff: T5LayerFF,
-    config: T5Config,
     is_decoder: bool,
 }
 
@@ -107,7 +106,6 @@ pub struct T5Attention {
     num_heads: usize,
     d_kv: usize,
     is_decoder: bool,
-    has_relative_attention_bias: bool,
 }
 
 impl Model for T5ModelV2 {
@@ -342,8 +340,8 @@ impl Model for T5ModelV2 {
         if let Some(ref mut lm_head) = self.lm_head {
             *lm_head = lm_head.to_device(device)?;
         }
-        self.encoder.to_device(device)?;
-        self.decoder.to_device(device)?;
+        self.encoder.move_to_device(device)?;
+        self.decoder.move_to_device(device)?;
         Ok(())
     }
 }
@@ -455,10 +453,10 @@ impl T5Stack {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.final_layer_norm = self.final_layer_norm.to_device(device)?;
         for block in &mut self.block {
-            block.to_device(device)?;
+            block.move_to_device(device)?;
         }
         Ok(())
     }
@@ -493,7 +491,6 @@ impl T5Block {
             self_attention,
             cross_attention,
             ff,
-            config: config.clone(),
             is_decoder,
         })
     }
@@ -553,12 +550,12 @@ impl T5Block {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attention.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attention.move_to_device(device)?;
         if let Some(ref mut cross_attn) = self.cross_attention {
-            cross_attn.to_device(device)?;
+            cross_attn.move_to_device(device)?;
         }
-        self.ff.to_device(device)?;
+        self.ff.move_to_device(device)?;
         Ok(())
     }
 }
@@ -607,9 +604,9 @@ impl T5LayerSelfAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.layer_norm = self.layer_norm.to_device(device)?;
-        self.attention.to_device(device)?;
+        self.attention.move_to_device(device)?;
         Ok(())
     }
 }
@@ -654,9 +651,9 @@ impl T5LayerCrossAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.layer_norm = self.layer_norm.to_device(device)?;
-        self.attention.to_device(device)?;
+        self.attention.move_to_device(device)?;
         Ok(())
     }
 }
@@ -750,7 +747,7 @@ impl T5LayerFF {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.wi = self.wi.to_device(device)?;
         self.wo = self.wo.to_device(device)?;
         if let Some(ref mut wi_1) = self.wi_1 {
@@ -796,7 +793,6 @@ impl T5Attention {
             num_heads: config.num_heads,
             d_kv: config.d_kv,
             is_decoder,
-            has_relative_attention_bias,
         })
     }
 
@@ -922,7 +918,7 @@ impl T5Attention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q = self.q.to_device(device)?;
         self.k = self.k.to_device(device)?;
         self.v = self.v.to_device(device)?;

@@ -17,29 +17,31 @@ use crate::model_config;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// Falcon model configuration using the model_config macro
-model_config!(FalconConfig {
-    vocab_size: usize = 65024,
-    hidden_size: usize = 4544,
-    intermediate_size: usize = 18176,
-    num_hidden_layers: usize = 32,
-    num_attention_heads: usize = 71,
-    num_key_value_heads: usize = 1, // Falcon typically uses MQA (1 kv head) or GQA
-    hidden_act: String = "gelu".to_string(),
-    max_position_embeddings: usize = 2048,
-    initializer_range: f32 = 0.02,
-    rms_norm_eps: f32 = 1e-5,
-    use_cache: bool = true,
-    pad_token_id: i64 = 11,
-    bos_token_id: i64 = 11,
-    eos_token_id: i64 = 11,
-    tie_word_embeddings: bool = false,
-    rope_theta: f32 = 10000.0,
-    // Falcon specific
-    parallel_attn: bool = true,
-    bias: bool = false,
-    new_decoder_architecture: bool = false,
-});
+model_config!(
+    /// Falcon model configuration using the model_config macro
+    FalconConfig {
+        vocab_size: usize = 65024,
+        hidden_size: usize = 4544,
+        intermediate_size: usize = 18176,
+        num_hidden_layers: usize = 32,
+        num_attention_heads: usize = 71,
+        num_key_value_heads: usize = 1, // Falcon typically uses MQA (1 kv head) or GQA
+        hidden_act: String = "gelu".to_string(),
+        max_position_embeddings: usize = 2048,
+        initializer_range: f32 = 0.02,
+        rms_norm_eps: f32 = 1e-5,
+        use_cache: bool = true,
+        pad_token_id: i64 = 11,
+        bos_token_id: i64 = 11,
+        eos_token_id: i64 = 11,
+        tie_word_embeddings: bool = false,
+        rope_theta: f32 = 10000.0,
+        // Falcon specific
+        parallel_attn: bool = true,
+        bias: bool = false,
+        new_decoder_architecture: bool = false,
+    }
+);
 
 impl FalconConfig {
     /// Create FalconConfig from GGUF model configuration
@@ -348,7 +350,7 @@ impl Model for FalconModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.h {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -449,13 +451,13 @@ impl FalconDecoderLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         if let Some(post_ln) = &self.post_attention_layernorm {
             self.post_attention_layernorm = Some(post_ln.to_device(device)?);
         }
-        self.self_attention.to_device(device)?;
-        self.mlp.to_device(device)?;
+        self.self_attention.move_to_device(device)?;
+        self.mlp.move_to_device(device)?;
         Ok(())
     }
 }
@@ -691,7 +693,7 @@ impl FalconAttention {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.query_key_value = self.query_key_value.to_device(device)?;
         self.dense = self.dense.to_device(device)?;
         Ok(())
@@ -754,7 +756,7 @@ impl FalconMLP {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.dense_h_to_4h = self.dense_h_to_4h.to_device(device)?;
         self.dense_4h_to_h = self.dense_4h_to_h.to_device(device)?;
         Ok(())

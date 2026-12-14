@@ -81,6 +81,8 @@ impl InferenceService {
     }
 
     /// Build a GenerationConfig from server request parameters, including stop sequences.
+    // Public API: collapsing the parameters into a struct would break callers.
+    #[allow(clippy::too_many_arguments)]
     pub fn make_gen_config(
         &self,
         max_tokens: usize,
@@ -131,14 +133,10 @@ impl InferenceService {
                     token_ids.push(token_id);
                     output_text.push_str(text);
 
-                    // Check stop sequences during generation
-                    if !config.stop_sequences.is_empty() {
-                        if Sampler::check_stop_sequences(&output_text, &config.stop_sequences) > 0 {
-                            return false;
-                        }
-                    }
-
-                    true
+                    // Check stop sequences during generation: keep going
+                    // unless one of them has been produced.
+                    config.stop_sequences.is_empty()
+                        || Sampler::check_stop_sequences(&output_text, &config.stop_sequences) == 0
                 })?;
 
         // Trim stop sequences from output
@@ -215,22 +213,18 @@ impl InferenceService {
                     completed_text.push_str(text);
 
                     // Check stop sequences on every token during streaming
-                    if !config.stop_sequences.is_empty() {
-                        if Sampler::check_stop_sequences(&completed_text, &config.stop_sequences)
+                    if !config.stop_sequences.is_empty()
+                        && Sampler::check_stop_sequences(&completed_text, &config.stop_sequences)
                             > 0
-                        {
-                            stop_reason = FinishReason::StopSequence(
-                                find_matching_stop_sequence(
-                                    &completed_text,
-                                    &config.stop_sequences,
-                                )
+                    {
+                        stop_reason = FinishReason::StopSequence(
+                            find_matching_stop_sequence(&completed_text, &config.stop_sequences)
                                 .unwrap_or_default(),
-                            );
-                            // Still call the callback with this text so the server can
-                            // send it, but we'll trim the stop sequence from the final output.
-                            let _should_continue = on_token(token_id, text);
-                            return false; // Signal the model to stop generating
-                        }
+                        );
+                        // Still call the callback with this text so the server can
+                        // send it, but we'll trim the stop sequence from the final output.
+                        let _should_continue = on_token(token_id, text);
+                        return false; // Signal the model to stop generating
                     }
 
                     // Check if we're about to hit max_new_tokens

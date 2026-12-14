@@ -12,7 +12,7 @@
 //! - RoPE: LLaMA, Qwen, Gemma, Mistral, Phi, DeepSeek, etc.
 //! - Causal mask: All autoregressive decoder models
 
-use crate::tensor_core::{DataType, Device, Tensor};
+use crate::tensor_core::{Device, Tensor};
 use anyhow::Result;
 
 /// Precomputed RoPE (Rotary Position Embedding) frequencies
@@ -51,11 +51,12 @@ impl RoPECache {
         let half_dim = head_dim / 2;
 
         // Compute inverse frequencies: 1 / (base^(2i/d))
-        let mut inv_freq = vec![0.0f32; half_dim];
-        for i in 0..half_dim {
-            let exponent = (2.0 * i as f32) / head_dim as f32;
-            inv_freq[i] = 1.0 / base.powf(exponent);
-        }
+        let inv_freq: Vec<f32> = (0..half_dim)
+            .map(|i| {
+                let exponent = (2.0 * i as f32) / head_dim as f32;
+                1.0 / base.powf(exponent)
+            })
+            .collect();
 
         // Compute position indices
         let positions: Vec<f32> = (0..max_seq_len).map(|i| i as f32).collect();

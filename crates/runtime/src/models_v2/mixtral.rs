@@ -91,14 +91,12 @@ pub struct MixtralAttention {
     num_key_value_heads: usize,
     head_dim: usize,
     scale: f32,
-    sliding_window: usize,
 }
 
 pub struct MixtralMoE {
     router: Tensor,
     router_q: Option<Arc<QMatMul>>,
     experts: Vec<MixtralExpert>,
-    num_experts: usize,
     num_experts_per_tok: usize,
 }
 
@@ -323,7 +321,7 @@ impl Model for MixtralModelV2 {
         self.lm_head = self.lm_head.to_device(device)?;
 
         for layer in &mut self.layers {
-            layer.to_device(device)?;
+            layer.move_to_device(device)?;
         }
 
         self.device = device.clone();
@@ -694,9 +692,9 @@ impl MixtralLayer {
         Ok(())
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
-        self.self_attn.to_device(device)?;
-        self.moe.to_device(device)?;
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
+        self.self_attn.move_to_device(device)?;
+        self.moe.move_to_device(device)?;
         self.input_layernorm = self.input_layernorm.to_device(device)?;
         self.post_attention_layernorm = self.post_attention_layernorm.to_device(device)?;
         Ok(())
@@ -795,7 +793,6 @@ impl MixtralAttention {
             num_key_value_heads,
             head_dim,
             scale,
-            sliding_window: config.sliding_window,
         })
     }
 
@@ -896,11 +893,7 @@ impl MixtralAttention {
         let causal_mask = {
             let mut mask_data = vec![0.0f32; seq_len * seq_len];
             for i in 0..seq_len {
-                let window_start = if i > sliding_window {
-                    i - sliding_window
-                } else {
-                    0
-                };
+                let window_start = i.saturating_sub(sliding_window);
                 for j in 0..seq_len {
                     if j > i || j < window_start {
                         mask_data[i * seq_len + j] = f32::NEG_INFINITY;
@@ -1037,11 +1030,7 @@ impl MixtralAttention {
             let mut mask_data = vec![0.0f32; new_seq_len * total_seq_len];
             for i in 0..new_seq_len {
                 let query_pos = position_offset + i;
-                let window_start = if query_pos > sliding_window {
-                    query_pos - sliding_window
-                } else {
-                    0
-                };
+                let window_start = query_pos.saturating_sub(sliding_window);
                 for j in 0..total_seq_len {
                     if j > query_pos || j < window_start {
                         mask_data[i * total_seq_len + j] = f32::NEG_INFINITY;
@@ -1069,7 +1058,7 @@ impl MixtralAttention {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.q_proj = self.q_proj.to_device(device)?;
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
@@ -1099,7 +1088,6 @@ impl MixtralMoE {
             router,
             router_q: None,
             experts,
-            num_experts: config.num_experts,
             num_experts_per_tok: config.num_experts_per_tok,
         })
     }
@@ -1179,10 +1167,10 @@ impl MixtralMoE {
         output.reshape(&[batch_size, seq_len, hidden_size])
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.router = self.router.to_device(device)?;
         for expert in &mut self.experts {
-            expert.to_device(device)?;
+            expert.move_to_device(device)?;
         }
         Ok(())
     }
@@ -1244,7 +1232,7 @@ impl MixtralExpert {
         Ok(output)
     }
 
-    fn to_device(&mut self, device: &Device) -> Result<()> {
+    fn move_to_device(&mut self, device: &Device) -> Result<()> {
         self.gate_proj = self.gate_proj.to_device(device)?;
         self.up_proj = self.up_proj.to_device(device)?;
         self.down_proj = self.down_proj.to_device(device)?;

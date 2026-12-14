@@ -4,7 +4,7 @@
 //! weight format into our core tensor abstraction.
 
 use crate::model_core::{ModelWeights, WeightFormat, WeightMetadata};
-use crate::tensor_core::{CandleStorage, CpuStorage, DataType, Device, Tensor};
+use crate::tensor_core::{CpuStorage, DataType, Device, Tensor};
 use anyhow::{anyhow, Result};
 use candle_core::quantized::gguf_file;
 use candle_core::quantized::QMatMul;
@@ -68,11 +68,7 @@ impl GGUFModelConfig {
         .or_else(|| extract_gguf_u32(metadata, "llama.attention.head_count_kv"))
         .unwrap_or(num_attention_heads as u32) as usize;
 
-        let head_dim = if num_attention_heads > 0 {
-            hidden_size / num_attention_heads
-        } else {
-            128
-        };
+        let head_dim = hidden_size.checked_div(num_attention_heads).unwrap_or(128);
 
         let rms_norm_eps = extract_gguf_f32(
             metadata,
@@ -271,13 +267,20 @@ pub struct PyTorchWeightLoader;
 /// GGUF weight loader
 pub struct GGUFWeightLoader;
 
+impl Default for UnifiedWeightLoader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl UnifiedWeightLoader {
     /// Create new unified loader with all supported formats
     pub fn new() -> Self {
-        let mut loaders: Vec<Box<dyn WeightLoader>> = Vec::new();
-        loaders.push(Box::new(SafeTensorsWeightLoader));
-        loaders.push(Box::new(PyTorchWeightLoader));
-        loaders.push(Box::new(GGUFWeightLoader));
+        let loaders: Vec<Box<dyn WeightLoader>> = vec![
+            Box::new(SafeTensorsWeightLoader),
+            Box::new(PyTorchWeightLoader),
+            Box::new(GGUFWeightLoader),
+        ];
 
         Self { loaders }
     }
@@ -371,7 +374,7 @@ impl WeightLoader for SafeTensorsWeightLoader {
     fn load_weights(&self, path: &Path) -> Result<ModelWeights> {
         let mut all_tensors = HashMap::new();
 
-        if path.is_file() && path.extension().map_or(false, |ext| ext == "safetensors") {
+        if path.is_file() && path.extension().is_some_and(|ext| ext == "safetensors") {
             // Single file
             let tensors = self.load_safetensors_file(path)?;
             all_tensors.extend(tensors);
@@ -383,7 +386,7 @@ impl WeightLoader for SafeTensorsWeightLoader {
                 let file_path = entry.path();
                 if file_path
                     .extension()
-                    .map_or(false, |ext| ext == "safetensors")
+                    .is_some_and(|ext| ext == "safetensors")
                 {
                     let tensors = self.load_safetensors_file(&file_path)?;
                     all_tensors.extend(tensors);
@@ -429,7 +432,7 @@ impl WeightLoader for SafeTensorsWeightLoader {
 
     fn supports(&self, path: &Path) -> bool {
         if path.is_file() {
-            return path.extension().map_or(false, |ext| ext == "safetensors");
+            return path.extension().is_some_and(|ext| ext == "safetensors");
         }
 
         if path.is_dir() {
@@ -439,7 +442,7 @@ impl WeightLoader for SafeTensorsWeightLoader {
                     if entry
                         .path()
                         .extension()
-                        .map_or(false, |ext| ext == "safetensors")
+                        .is_some_and(|ext| ext == "safetensors")
                     {
                         return true;
                     }
@@ -484,7 +487,7 @@ impl WeightLoader for PyTorchWeightLoader {
         if path.is_file() {
             return path
                 .extension()
-                .map_or(false, |ext| ext == "bin" || ext == "pt");
+                .is_some_and(|ext| ext == "bin" || ext == "pt");
         }
 
         if path.is_dir() {
@@ -678,13 +681,13 @@ impl WeightLoader for GGUFWeightLoader {
 
     fn supports(&self, path: &Path) -> bool {
         if path.is_file() {
-            return path.extension().map_or(false, |ext| ext == "gguf");
+            return path.extension().is_some_and(|ext| ext == "gguf");
         }
 
         if path.is_dir() {
             if let Ok(entries) = std::fs::read_dir(path) {
                 for entry in entries.flatten() {
-                    if entry.path().extension().map_or(false, |ext| ext == "gguf") {
+                    if entry.path().extension().is_some_and(|ext| ext == "gguf") {
                         return true;
                     }
                 }
@@ -785,12 +788,18 @@ impl ModelLoader {
     }
 }
 
+impl Default for ModelLoader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Global model loader
 static MODEL_LOADER: std::sync::OnceLock<ModelLoader> = std::sync::OnceLock::new();
 
 /// Get global model loader
 pub fn loader() -> &'static ModelLoader {
-    MODEL_LOADER.get_or_init(|| ModelLoader::new())
+    MODEL_LOADER.get_or_init(ModelLoader::new)
 }
 
 // === GGUF Helper Functions ===
@@ -832,7 +841,8 @@ fn gguf_to_hf_name(gguf_name: &str) -> String {
     // Common GGUF to HF name mappings
     // NOTE: Order matters! More specific patterns must come before less specific ones
     // e.g., ".attn_output.weight" must be replaced before "output.weight"
-    let name = gguf_name
+
+    gguf_name
         // Token embeddings
         .replace("token_embd.weight", "model.embed_tokens.weight")
         // Block/layer prefix
@@ -863,9 +873,7 @@ fn gguf_to_hf_name(gguf_name: &str) -> String {
         .replace(".ffn_norm.weight", ".post_attention_layernorm.weight")
         // Layer norms - biases (some models have these)
         .replace(".attn_norm.bias", ".input_layernorm.bias")
-        .replace(".ffn_norm.bias", ".post_attention_layernorm.bias");
-
-    name
+        .replace(".ffn_norm.bias", ".post_attention_layernorm.bias")
 }
 
 #[cfg(test)]
