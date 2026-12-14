@@ -491,7 +491,8 @@ impl BasicTokenizer {
 struct GGUFTokenizerImpl {
     token_to_id: HashMap<String, u32>,
     id_to_token: HashMap<u32, String>,
-    /// Precomputed merge scores: (token_a, token_b) -> (merged_token_id, score)
+    /// Precomputed merges: (token_a, token_b) -> (merged_token_id, score).
+    /// Higher scores merge first, as in SentencePiece BPE.
     merge_map: HashMap<(u32, u32), (u32, f32)>,
     special_tokens: SpecialTokens,
     vocab_size: usize,
@@ -523,7 +524,7 @@ impl GGUFTokenizerImpl {
         // concatenation exists as a token. If so, record the merged token and its score.
         let mut merge_map = HashMap::new();
         for (merged_id, merged_token) in gguf_tokenizer.tokens.iter().enumerate() {
-            let merged_score = scores.get(merged_id).copied().unwrap_or(f32::MAX);
+            let merged_score = scores.get(merged_id).copied().unwrap_or(f32::NEG_INFINITY);
             // Skip single-char tokens and special tokens (they can't be merges)
             if merged_token.len() <= 1 {
                 continue;
@@ -538,11 +539,11 @@ impl GGUFTokenizerImpl {
                     if let (Some(&left_id), Some(&right_id)) =
                         (token_to_id.get(left), token_to_id.get(right))
                     {
-                        // Only keep the best (lowest score) merge for this pair
+                        // Only keep the best (highest score) merge for this pair
                         let entry = merge_map
                             .entry((left_id, right_id))
                             .or_insert((merged_id as u32, merged_score));
-                        if merged_score < entry.1 {
+                        if merged_score > entry.1 {
                             *entry = (merged_id as u32, merged_score);
                         }
                     }
@@ -605,13 +606,15 @@ impl GGUFTokenizerImpl {
                     break;
                 }
 
-                // Find the best merge (lowest score) among all adjacent pairs
+                // Find the best merge among all adjacent pairs. SentencePiece
+                // (and llama.cpp's SPM tokenizer) merges the pair whose merged
+                // token has the *highest* score first, leftmost on ties.
                 let mut best_merge: Option<(usize, u32, f32)> = None; // (position, merged_id, score)
 
                 for pos in 0..token_ids.len() - 1 {
                     let pair = (token_ids[pos], token_ids[pos + 1]);
                     if let Some(&(merged_id, score)) = self.merge_map.get(&pair) {
-                        if best_merge.is_none() || score < best_merge.unwrap().2 {
+                        if best_merge.is_none() || score > best_merge.unwrap().2 {
                             best_merge = Some((pos, merged_id, score));
                         }
                     }
@@ -790,6 +793,42 @@ fn utf8_char_len(first_byte: u8) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_gguf_bpe_merges_highest_score_first() {
+        use crate::weight_loader_core::{GGUFSpecialTokens, GGUFTokenizer};
+
+        // "ab" -> ["▁", "a", "b"]. Both "▁a" and "ab" are candidate merges;
+        // SentencePiece applies the higher-scoring one ("ab") first, after
+        // which "▁ab" is not in the vocabulary, so the result is ["▁", "ab"].
+        let tokens: Vec<String> = ["<unk>", "<s>", "</s>", "▁", "a", "b", "▁a", "ab"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let scores = vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -10.0, -1.0];
+        let gguf = GGUFTokenizer {
+            tokens,
+            token_types: None,
+            scores: Some(scores),
+            model_type: "llama".to_string(),
+            special_tokens: GGUFSpecialTokens {
+                bos_token_id: Some(1),
+                eos_token_id: Some(2),
+                unk_token_id: Some(0),
+                pad_token_id: None,
+            },
+        };
+        let tokenizer = Tokenizer::from_gguf(&gguf).unwrap();
+
+        assert_eq!(
+            tokenizer.encode_with_special_tokens("ab", false, false),
+            vec![3, 7]
+        );
+        assert_eq!(
+            tokenizer.encode_with_special_tokens("ab", true, false),
+            vec![1, 3, 7]
+        );
+    }
 
     #[test]
     fn test_tokenizer_creation() {
