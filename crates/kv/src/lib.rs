@@ -49,9 +49,8 @@ impl KvCacheProvider for HybridKVCache {
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, VecDeque};
+use std::time::Instant;
 
 /// A page in the KV cache
 #[derive(Debug, Clone)]
@@ -220,7 +219,7 @@ impl KvSequence {
     pub fn pages_needed(&self, page_size: usize) -> usize {
         let current_capacity = self.pages.len() * page_size;
         let needed_capacity = self.max_length - current_capacity;
-        (needed_capacity + page_size - 1) / page_size // Ceiling division
+        needed_capacity.div_ceil(page_size) // Ceiling division
     }
 }
 
@@ -240,8 +239,6 @@ pub struct PagedKvAllocator {
     total_pages: usize,
     /// Number of allocated pages
     allocated_pages: usize,
-    /// Base device pointer for the first page
-    base_device_ptr: u64,
     /// Next sequence ID
     next_seq_id: u32,
 }
@@ -260,7 +257,7 @@ impl PagedKvAllocator {
         pages_per_block: usize,
         base_device_ptr: u64,
     ) -> Self {
-        let num_blocks = (total_pages + pages_per_block - 1) / pages_per_block;
+        let num_blocks = total_pages.div_ceil(pages_per_block);
         let mut blocks = Vec::new();
         let mut free_pages = VecDeque::new();
 
@@ -287,7 +284,6 @@ impl PagedKvAllocator {
             pages_per_block,
             total_pages,
             allocated_pages: 0,
-            base_device_ptr,
             next_seq_id: 0,
         }
     }
@@ -306,7 +302,7 @@ impl PagedKvAllocator {
         let seq_id = self.next_seq_id;
         self.next_seq_id += 1;
 
-        let pages_needed = (max_length + self.page_size - 1) / self.page_size;
+        let pages_needed = max_length.div_ceil(self.page_size);
 
         if self.free_pages.len() < pages_needed {
             return Err(format!(
@@ -376,7 +372,7 @@ impl PagedKvAllocator {
         additional_length: usize,
     ) -> Result<Vec<u32>, Box<dyn std::error::Error>> {
         if let Some(sequence) = self.sequences.get_mut(&seq_id) {
-            let additional_pages = (additional_length + self.page_size - 1) / self.page_size;
+            let additional_pages = additional_length.div_ceil(self.page_size);
 
             if self.free_pages.len() < additional_pages {
                 return Err(format!(

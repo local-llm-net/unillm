@@ -6,12 +6,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::gpu_memory::{
-    GpuAwareMemoryPool, GpuDevicePtr, GpuMemoryBackend, GpuMemoryError, GpuMemoryResult,
-};
+use crate::gpu_memory::{GpuAwareMemoryPool, GpuDevicePtr, GpuMemoryError, GpuMemoryResult};
 use crate::hybrid_cache::{
-    AdaptiveCachePolicy, CacheHandle, CacheTier, HybridCacheStats, HybridKVCache, KVTensorPair,
-    SequenceId, TokenId,
+    CacheHandle, CacheTier, HybridCacheStats, HybridKVCache, KVTensorPair, TokenId,
 };
 
 /// GPU-integrated cache that combines hybrid caching with direct GPU memory management
@@ -24,9 +21,6 @@ pub struct GpuIntegratedCache {
 
     /// Mapping from cache handles to GPU allocations
     gpu_allocations: HashMap<CacheHandle, GpuDevicePtr>,
-
-    /// Device stream for async operations
-    default_stream: u64,
 
     /// Cache statistics
     stats: GpuIntegratedCacheStats,
@@ -68,7 +62,6 @@ impl GpuIntegratedCache {
             gpu_memory_pool,
             hybrid_cache,
             gpu_allocations: HashMap::new(),
-            default_stream: 0, // Default stream
             stats: GpuIntegratedCacheStats::default(),
         })
     }
@@ -95,7 +88,6 @@ impl GpuIntegratedCache {
             gpu_memory_pool,
             hybrid_cache,
             gpu_allocations: HashMap::new(),
-            default_stream: 0,
             stats: GpuIntegratedCacheStats::default(),
         })
     }
@@ -120,7 +112,6 @@ impl GpuIntegratedCache {
             gpu_memory_pool,
             hybrid_cache,
             gpu_allocations: HashMap::new(),
-            default_stream: 0,
             stats: GpuIntegratedCacheStats::default(),
         })
     }
@@ -202,7 +193,7 @@ impl GpuIntegratedCache {
     pub fn copy_h2d_async(
         &mut self,
         handle: CacheHandle,
-        host_data: &[u8],
+        _host_data: &[u8],
         offset: usize,
     ) -> GpuMemoryResult<()> {
         let gpu_ptr =
@@ -212,10 +203,10 @@ impl GpuIntegratedCache {
                     reason: "Cache handle not found".to_string(),
                 })?;
 
-        let dst_ptr = gpu_ptr.offset(offset);
+        let _dst_ptr = gpu_ptr.offset(offset);
 
         // Get GPU memory pool and perform async copy
-        let gpu_pool =
+        let _gpu_pool =
             self.gpu_memory_pool
                 .lock()
                 .map_err(|_| GpuMemoryError::AllocationFailed {
@@ -223,7 +214,7 @@ impl GpuIntegratedCache {
                 })?;
 
         // TODO: This requires adding copy methods to the memory pool
-        // gpu_pool.copy_h2d_async(dst_ptr, host_data, self.default_stream)?;
+        // gpu_pool.copy_h2d_async(dst_ptr, host_data, 0 /* default stream */)?;
 
         self.stats.h2d_transfers += 1;
         Ok(())
@@ -233,7 +224,7 @@ impl GpuIntegratedCache {
     pub fn copy_d2h_async(
         &mut self,
         handle: CacheHandle,
-        host_buffer: &mut [u8],
+        _host_buffer: &mut [u8],
         offset: usize,
     ) -> GpuMemoryResult<()> {
         let gpu_ptr =
@@ -243,10 +234,10 @@ impl GpuIntegratedCache {
                     reason: "Cache handle not found".to_string(),
                 })?;
 
-        let src_ptr = gpu_ptr.offset(offset);
+        let _src_ptr = gpu_ptr.offset(offset);
 
         // Get GPU memory pool and perform async copy
-        let gpu_pool =
+        let _gpu_pool =
             self.gpu_memory_pool
                 .lock()
                 .map_err(|_| GpuMemoryError::AllocationFailed {
@@ -254,7 +245,7 @@ impl GpuIntegratedCache {
                 })?;
 
         // TODO: This requires adding copy methods to the memory pool
-        // gpu_pool.copy_d2h_async(host_buffer, src_ptr, self.default_stream)?;
+        // gpu_pool.copy_d2h_async(host_buffer, src_ptr, 0 /* default stream */)?;
 
         self.stats.d2h_transfers += 1;
         Ok(())
@@ -262,7 +253,7 @@ impl GpuIntegratedCache {
 
     /// Synchronize all GPU operations
     pub fn synchronize(&self) -> GpuMemoryResult<()> {
-        let gpu_pool =
+        let _gpu_pool =
             self.gpu_memory_pool
                 .lock()
                 .map_err(|_| GpuMemoryError::AllocationFailed {
@@ -360,7 +351,7 @@ impl GpuIntegratedCache {
 
     /// Get GPU device properties
     pub fn get_device_properties(&self) -> GpuMemoryResult<crate::gpu_memory::GpuDeviceProperties> {
-        let gpu_pool =
+        let _gpu_pool =
             self.gpu_memory_pool
                 .lock()
                 .map_err(|_| GpuMemoryError::AllocationFailed {

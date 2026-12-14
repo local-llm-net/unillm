@@ -5,14 +5,14 @@
 //! - vLLM's PagedAttention for block-level efficiency (L2)
 //! - Compressed storage for cold data (L3)
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{
     atomic::{AtomicU32, AtomicU64, Ordering},
     Arc, Mutex,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::{KvAllocatorStats, PagedKvAllocator};
+use crate::PagedKvAllocator;
 
 /// Token ID type
 pub type TokenId = u32;
@@ -22,9 +22,6 @@ pub type NodeId = u64;
 
 /// Sequence ID
 pub type SequenceId = u32;
-
-/// Block ID for paged cache
-pub type BlockId = u32;
 
 /// Handle to a cache entry
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -135,18 +132,11 @@ impl RadixNode {
             .as_secs();
         self.last_access.store(now, Ordering::Relaxed);
     }
-
-    pub fn get_last_access(&self) -> u64 {
-        self.last_access.load(Ordering::Relaxed)
-    }
 }
 
 /// RadixCache implementation for L1 token-level sharing
 #[derive(Debug)]
 pub struct RadixCache {
-    /// Root node of the radix tree
-    root: RadixNode,
-
     /// All nodes indexed by node ID
     nodes: HashMap<NodeId, Box<RadixNode>>,
 
@@ -175,12 +165,10 @@ pub struct RadixCacheStats {
 
 impl RadixCache {
     pub fn new(max_nodes: usize) -> Self {
-        let _root = RadixNode::new(0, Vec::new());
         let mut nodes = HashMap::new();
         nodes.insert(0, Box::new(RadixNode::new(0, Vec::new())));
 
         Self {
-            root: RadixNode::new(0, Vec::new()),
             nodes,
             next_node_id: 1,
             lru_order: VecDeque::new(),
@@ -307,6 +295,19 @@ impl RadixCache {
     }
 
     /// Evict LRU nodes
+    /// Drop one reference to `node_id`, making it eligible for LRU eviction
+    /// once no references remain. Returns `false` if the node is unknown.
+    pub fn release_node(&mut self, node_id: NodeId) -> bool {
+        match self.nodes.get(&node_id) {
+            Some(node) if node.get_ref_count() > 0 => {
+                node.remove_ref();
+                true
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
     fn evict_lru_nodes(&mut self, count: usize) -> Result<(), Box<dyn std::error::Error>> {
         let mut evicted = 0;
         let mut nodes_to_remove = Vec::new();
@@ -362,8 +363,6 @@ pub struct AdaptiveCachePolicy {
 
     /// Workload analysis metrics
     prefix_sharing_ratio: f64,
-    access_pattern_entropy: f64,
-    memory_pressure: f64,
 
     /// Policy optimization parameters
     l1_promotion_threshold: f64,
@@ -384,8 +383,6 @@ impl AdaptiveCachePolicy {
         Self {
             current_policy: CachePolicy::Balanced,
             prefix_sharing_ratio: 0.0,
-            access_pattern_entropy: 0.0,
-            memory_pressure: 0.0,
             l1_promotion_threshold: 0.7,
             l2_demotion_threshold: 0.3,
             l3_compression_threshold: 0.1,
@@ -481,6 +478,12 @@ impl AdaptiveCachePolicy {
     }
 }
 
+impl Default for AdaptiveCachePolicy {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Access pattern information
 #[derive(Debug, Clone)]
 pub struct AccessPattern {
@@ -508,9 +511,6 @@ pub struct HybridKVCache {
 
     /// L2: Paged block cache for efficient allocation
     l2_paged: Arc<Mutex<PagedKvAllocator>>,
-
-    /// L3: Compressed storage (placeholder for now)
-    l3_compressed: Arc<Mutex<HashMap<u64, Vec<u8>>>>,
 
     /// Adaptive policy engine
     policy_engine: AdaptiveCachePolicy,
@@ -564,7 +564,6 @@ impl HybridKVCache {
                 l2_pages_per_block,
                 base_device_ptr,
             ))),
-            l3_compressed: Arc::new(Mutex::new(HashMap::new())),
             policy_engine: AdaptiveCachePolicy::new(),
             access_patterns: VecDeque::new(),
             handle_mapping: HashMap::new(),
@@ -623,6 +622,41 @@ impl HybridKVCache {
                 // TODO: Implement L3 allocation
                 Err("L3 compression not yet implemented".into())
             }
+        }
+    }
+
+    /// Release a sequence previously returned by [`Self::allocate_sequence`].
+    ///
+    /// L1 entries drop their reference on the radix node (making it eligible
+    /// for eviction); L2 entries return their pages to the paged allocator.
+    pub fn release_sequence(
+        &mut self,
+        handle: CacheHandle,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let location = self
+            .handle_mapping
+            .remove(&handle)
+            .ok_or("unknown cache handle")?;
+
+        match location.tier {
+            CacheTier::L1Radix => {
+                let mut l1_cache = self.l1_radix.lock().unwrap();
+                if l1_cache.release_node(location.internal_id) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "radix node {} for sequence {} no longer exists",
+                        location.internal_id, location.sequence_id
+                    )
+                    .into())
+                }
+            }
+            CacheTier::L2Paged => self
+                .l2_paged
+                .lock()
+                .unwrap()
+                .free_sequence(location.sequence_id),
+            CacheTier::L3Compressed => Err("L3 compression not yet implemented".into()),
         }
     }
 
@@ -700,7 +734,7 @@ impl HybridKVCache {
         }
 
         // Periodically update policy based on access patterns
-        if self.access_patterns.len() % 100 == 0 {
+        if self.access_patterns.len().is_multiple_of(100) {
             let patterns: Vec<_> = self.access_patterns.iter().cloned().collect();
             self.policy_engine.analyze_workload(&patterns);
         }
@@ -736,6 +770,32 @@ mod tests {
 
         let stats = cache.get_stats();
         assert!(stats.l2_hits > 0);
+    }
+
+    #[test]
+    fn test_hybrid_cache_release() {
+        let mut cache = HybridKVCache::new(100, 64, 16, 16, 0x10000000);
+        let tokens = vec![1, 2, 3];
+
+        // 64 pages of 16 tokens: a 1024-token sequence takes all of them.
+        let handle = cache.allocate_sequence(&tokens, 1024).unwrap();
+        assert_eq!(handle.tier, CacheTier::L2Paged);
+        assert!(cache.allocate_sequence(&tokens, 1024).is_err());
+
+        cache.release_sequence(handle).unwrap();
+        // Releasing twice is an error, and the pages are reusable again.
+        assert!(cache.release_sequence(handle).is_err());
+        assert!(cache.allocate_sequence(&tokens, 1024).is_ok());
+    }
+
+    #[test]
+    fn test_radix_release_node() {
+        let mut cache = RadixCache::new(100);
+        let kv_data = KVTensorPair::new(0x1000, 0x2000, 2, 128, 32);
+        let node_id = cache.insert_sequence(&[7, 8], kv_data).unwrap();
+
+        assert!(cache.release_node(node_id));
+        assert!(!cache.release_node(NodeId::MAX));
     }
 }
 

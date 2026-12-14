@@ -4,10 +4,8 @@
 //! by integrating directly with our CUDA/HIP backends through VFIO passthrough.
 
 use std::collections::HashMap;
-use std::ptr::NonNull;
-use std::sync::{Arc, Mutex};
 
-use crate::hybrid_cache::{KVTensorPair, SequenceId, TokenId};
+use crate::hybrid_cache::{KVTensorPair, SequenceId};
 
 /// GPU memory allocation result
 pub type GpuMemoryResult<T> = Result<T, GpuMemoryError>;
@@ -74,7 +72,7 @@ impl GpuDevicePtr {
     }
 
     pub fn is_aligned(&self) -> bool {
-        (self.ptr as usize) % self.alignment == 0
+        (self.ptr as usize).is_multiple_of(self.alignment)
     }
 
     pub fn offset(&self, bytes: usize) -> GpuDevicePtr {
@@ -190,6 +188,11 @@ pub struct CudaMemoryBackend {
 }
 
 impl CudaMemoryBackend {
+    /// Raw CUDA context handle backing this allocator.
+    pub fn context_handle(&self) -> u64 {
+        self.context
+    }
+
     pub fn new(device_id: u32) -> GpuMemoryResult<Self> {
         // Initialize CUDA context through our existing gpu-backend-cuda
         let context = unsafe { cuda_create_context(device_id) }?;
@@ -245,11 +248,19 @@ impl GpuMemoryBackend for CudaMemoryBackend {
         Ok(ptr)
     }
 
+    // `GpuMemoryBackend` is public API with safe raw-pointer methods; making
+    // them `unsafe fn` would be a breaking change. Callers must pass pointers
+    // that are valid for the requested operation and size.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn free_pinned_host(&mut self, ptr: *mut u8) -> GpuMemoryResult<()> {
         unsafe { cuda_free_host(ptr) }?;
         Ok(())
     }
 
+    // `GpuMemoryBackend` is public API with safe raw-pointer methods; making
+    // them `unsafe fn` would be a breaking change. Callers must pass pointers
+    // that are valid for the requested operation and size.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn copy_h2d_async(
         &self,
         dst: GpuDevicePtr,
@@ -261,6 +272,10 @@ impl GpuMemoryBackend for CudaMemoryBackend {
         Ok(())
     }
 
+    // `GpuMemoryBackend` is public API with safe raw-pointer methods; making
+    // them `unsafe fn` would be a breaking change. Callers must pass pointers
+    // that are valid for the requested operation and size.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn copy_d2h_async(
         &self,
         dst: *mut u8,
@@ -298,6 +313,11 @@ pub struct HipMemoryBackend {
 }
 
 impl HipMemoryBackend {
+    /// Raw HIP context handle backing this allocator.
+    pub fn context_handle(&self) -> u64 {
+        self.context
+    }
+
     pub fn new(device_id: u32) -> GpuMemoryResult<Self> {
         // Initialize HIP context through our existing gpu-backend-hip
         let context = unsafe { hip_create_context(device_id) }?;
@@ -353,11 +373,19 @@ impl GpuMemoryBackend for HipMemoryBackend {
         Ok(ptr)
     }
 
+    // `GpuMemoryBackend` is public API with safe raw-pointer methods; making
+    // them `unsafe fn` would be a breaking change. Callers must pass pointers
+    // that are valid for the requested operation and size.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn free_pinned_host(&mut self, ptr: *mut u8) -> GpuMemoryResult<()> {
         unsafe { hip_free_host(ptr) }?;
         Ok(())
     }
 
+    // `GpuMemoryBackend` is public API with safe raw-pointer methods; making
+    // them `unsafe fn` would be a breaking change. Callers must pass pointers
+    // that are valid for the requested operation and size.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn copy_h2d_async(
         &self,
         dst: GpuDevicePtr,
@@ -369,6 +397,10 @@ impl GpuMemoryBackend for HipMemoryBackend {
         Ok(())
     }
 
+    // `GpuMemoryBackend` is public API with safe raw-pointer methods; making
+    // them `unsafe fn` would be a breaking change. Callers must pass pointers
+    // that are valid for the requested operation and size.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
     fn copy_d2h_async(
         &self,
         dst: *mut u8,
@@ -422,7 +454,7 @@ impl GpuAwareMemoryPool {
         Self::new_with_backend(backend)
     }
 
-    pub fn new_with_backend(mut backend: Box<dyn GpuMemoryBackend>) -> GpuMemoryResult<Self> {
+    pub fn new_with_backend(backend: Box<dyn GpuMemoryBackend>) -> GpuMemoryResult<Self> {
         let device_properties = backend.get_device_properties()?;
 
         Ok(Self {
@@ -498,7 +530,7 @@ impl GpuAwareMemoryPool {
             self.total_allocated -= allocation.device_ptr.size;
 
             // Add to appropriate pool for reuse
-            let pool = self.memory_pools.entry(ptr.size).or_insert_with(Vec::new);
+            let pool = self.memory_pools.entry(ptr.size).or_default();
             pool.push(ptr);
         } else {
             // Not in our tracking, free directly
@@ -543,8 +575,12 @@ pub struct GpuMemoryStats {
     pub device_id: u32,
 }
 
-// External FFI functions to our CUDA/HIP backends
-extern "C" {
+// External functions provided by our CUDA/HIP backend crates.
+//
+// These signatures use Rust types (`Result`, `GpuMemoryError`,
+// `GpuDeviceProperties`) that have no C layout, so they must be declared with
+// the Rust ABI; the providers define them as `#[no_mangle] pub fn ...`.
+extern "Rust" {
     fn cuda_create_context(device_id: u32) -> Result<u64, GpuMemoryError>;
     fn cuda_malloc_aligned(size: usize, alignment: usize) -> Result<u64, GpuMemoryError>;
     fn cuda_free(ptr: u64) -> Result<(), GpuMemoryError>;
