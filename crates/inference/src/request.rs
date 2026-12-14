@@ -292,13 +292,10 @@ impl InferenceRequest {
 
     /// Extract conversation context for prefix caching
     pub fn conversation_context(&self) -> Option<String> {
-        if let Some(session_id) = &self.metadata.session_id {
-            // In a real implementation, this would retrieve conversation history
-            // For now, return the session ID as a simple cache key
-            Some(format!("session:{}", session_id))
-        } else {
-            None
-        }
+        self.metadata
+            .session_id
+            .as_ref()
+            .map(|session_id| format!("session:{}", session_id))
     }
 
     /// Generate cache key for this request
@@ -320,7 +317,7 @@ impl InferenceRequest {
 
     /// Validate request parameters
     pub fn validate(&self) -> Result<(), String> {
-        if self.prompt.is_empty() && self.messages.as_ref().map_or(true, |m| m.is_empty()) {
+        if self.prompt.is_empty() && self.messages.as_ref().is_none_or(|m| m.is_empty()) {
             return Err("Request must have either prompt or messages".to_string());
         }
 

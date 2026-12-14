@@ -1,4 +1,4 @@
-use crate::types::{InferenceError, InferenceResult, RequestId};
+use crate::types::{InferenceError, RequestId};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -220,18 +220,6 @@ struct RequestMetricRecord {
 struct ErrorRecord {
     timestamp: Instant,
     error_type: String,
-    error_message: String,
-    request_id: Option<RequestId>,
-    severity: ErrorSeverity,
-}
-
-/// Error severity levels
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ErrorSeverity {
-    Low,
-    Medium,
-    High,
-    Critical,
 }
 
 impl InferenceMetrics {
@@ -256,6 +244,12 @@ impl InferenceMetrics {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
+    }
+}
+
+impl Default for InferenceMetrics {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -443,14 +437,6 @@ impl PerformanceCollector {
                 InferenceError::Internal(_) => "Internal".to_string(),
                 InferenceError::Io(_) => "Io".to_string(),
                 InferenceError::Serialization(_) => "Serialization".to_string(),
-            },
-            error_message: error.to_string(),
-            request_id,
-            severity: match &error {
-                InferenceError::GpuError(_) | InferenceError::MemoryError(_) => ErrorSeverity::High,
-                InferenceError::Internal(_) => ErrorSeverity::Medium,
-                InferenceError::Timeout(_) => ErrorSeverity::Medium,
-                _ => ErrorSeverity::Low,
             },
         };
 
@@ -731,5 +717,11 @@ unillm_errors_total {{}} {}
             metrics.cache.hit_rate,
             metrics.errors.total_errors
         )
+    }
+}
+
+impl Default for PerformanceCollector {
+    fn default() -> Self {
+        Self::new()
     }
 }

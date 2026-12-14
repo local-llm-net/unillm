@@ -171,7 +171,6 @@ impl ResponseStream {
         let mut tokens = Vec::new();
         let mut finish_reason = FinishReason::Completed;
         let mut final_stats = None;
-        let mut final_metadata = None;
 
         while let Some(chunk_result) = self.next().await {
             match chunk_result {
@@ -211,7 +210,7 @@ impl ResponseStream {
                 cache_hit_rate: 0.0,
                 memory_usage_mb: 0.0,
             }),
-            metadata: final_metadata.unwrap_or_else(|| ResponseMetadata {
+            metadata: ResponseMetadata {
                 model_name: "unknown".to_string(),
                 created: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -230,7 +229,7 @@ impl ResponseStream {
                     peak_memory_mb: 0.0,
                     energy_consumption: None,
                 },
-            }),
+            },
             finished: true,
             finish_reason,
         })
@@ -292,7 +291,7 @@ impl ResponseBuilder {
             request_id: self.request_id,
             text: self.text,
             tokens: self.tokens,
-            stats: self.stats.unwrap_or_else(|| GenerationStats {
+            stats: self.stats.unwrap_or(GenerationStats {
                 prompt_tokens: 0,
                 completion_tokens: token_count,
                 total_tokens: token_count,

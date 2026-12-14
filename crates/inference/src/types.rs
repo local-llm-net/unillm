@@ -6,18 +6,13 @@ pub use runtime::model_core::{GenerationStats, ModelPrecision};
 pub use runtime::tensor_core::DataType;
 
 /// Request priority levels
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
 pub enum RequestPriority {
     Low = 0,
+    #[default]
     Normal = 1,
     High = 2,
     Critical = 3,
-}
-
-impl Default for RequestPriority {
-    fn default() -> Self {
-        Self::Normal
-    }
 }
 
 pub type InferenceResult<T> = std::result::Result<T, InferenceError>;

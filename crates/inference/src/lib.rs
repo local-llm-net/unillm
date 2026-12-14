@@ -10,7 +10,6 @@ pub mod request;
 pub mod response;
 pub mod types;
 
-use async_trait::async_trait;
 pub use batch::{BatchOptimizer, BatchProcessor};
 pub use engine::UniLLMInferenceEngine;
 pub use metrics::{InferenceMetrics, PerformanceCollector};

@@ -1,15 +1,12 @@
 use crate::InferenceEngine;
-use crate::{
-    types::*, BatchOptimizer, BatchProcessor, InferenceMetrics, InferenceRequest,
-    InferenceResponse, PerformanceCollector, ResponseStream, StreamSender,
-};
+use crate::{types::*, InferenceMetrics, InferenceRequest, InferenceResponse};
 use async_trait::async_trait;
 use futures::future::join_all;
 use runtime::model_core::{GenerationConfig, ModelRunner};
 use runtime::tokenizer::Tokenizer;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, RwLock, Semaphore};
+use tokio::sync::{RwLock, Semaphore};
 use tokio::time::timeout;
 
 /// Main UniLLM inference engine integrating all components
@@ -29,11 +26,8 @@ pub struct UniLLMInferenceEngine {
 
     /// Request processing
     request_queue: Arc<RwLock<RequestQueue>>,
-    batch_processor: Arc<BatchProcessor>,
-    batch_optimizer: Arc<BatchOptimizer>,
 
     /// Performance monitoring
-    metrics_collector: Arc<PerformanceCollector>,
     performance_monitor: Arc<Mutex<InferenceMetrics>>,
 
     /// Concurrency control
@@ -96,7 +90,7 @@ impl RequestQueue {
         }
     }
 
-    fn enqueue(&mut self, mut request: InferenceRequest) -> Result<(), InferenceError> {
+    fn enqueue(&mut self, request: InferenceRequest) -> Result<(), InferenceError> {
         // Validate request before queueing
         request.validate().map_err(InferenceError::InvalidRequest)?;
 
@@ -117,16 +111,6 @@ impl RequestQueue {
 
         self.pending.insert(insert_pos, request);
         Ok(())
-    }
-
-    fn dequeue(&mut self) -> Option<InferenceRequest> {
-        if let Some(mut request) = self.pending.pop() {
-            request.mark_started();
-            self.processing.insert(request.request_id, Instant::now());
-            Some(request)
-        } else {
-            None
-        }
     }
 
     fn mark_completed(&mut self, request_id: RequestId) {
@@ -168,11 +152,8 @@ impl UniLLMInferenceEngine {
     ) -> InferenceResult<Self> {
         // Initialize processing components with default config
         let config = EngineConfig::default();
-        let batch_processor = Arc::new(BatchProcessor::new(config.batch_config.clone()));
-        let batch_optimizer = Arc::new(BatchOptimizer::new());
 
         // Initialize monitoring
-        let metrics_collector = Arc::new(PerformanceCollector::new());
         let performance_monitor = Arc::new(Mutex::new(InferenceMetrics::new()));
 
         // Create concurrency controls
@@ -186,9 +167,6 @@ impl UniLLMInferenceEngine {
             kv_cache,
             scheduler,
             request_queue: Arc::new(RwLock::new(RequestQueue::new())),
-            batch_processor,
-            batch_optimizer,
-            metrics_collector,
             performance_monitor,
             request_semaphore,
             shutdown_signal,
@@ -212,12 +190,11 @@ impl UniLLMInferenceEngine {
                 .map_err(|e| InferenceError::Internal(format!("Scheduler init failed: {}", e)))?,
         );
 
-        let mut config = EngineConfig::default();
-        config.max_concurrent_requests = max_concurrent_requests;
+        let config = EngineConfig {
+            max_concurrent_requests,
+            ..EngineConfig::default()
+        };
 
-        let batch_processor = Arc::new(BatchProcessor::new(config.batch_config.clone()));
-        let batch_optimizer = Arc::new(BatchOptimizer::new());
-        let metrics_collector = Arc::new(PerformanceCollector::new());
         let performance_monitor = Arc::new(Mutex::new(InferenceMetrics::new()));
         let request_semaphore = Arc::new(Semaphore::new(config.max_concurrent_requests));
         let shutdown_signal = Arc::new(tokio::sync::Notify::new());
@@ -229,9 +206,6 @@ impl UniLLMInferenceEngine {
             kv_cache,
             scheduler,
             request_queue: Arc::new(RwLock::new(RequestQueue::new())),
-            batch_processor,
-            batch_optimizer,
-            metrics_collector,
             performance_monitor,
             request_semaphore,
             shutdown_signal,
@@ -296,7 +270,6 @@ impl UniLLMInferenceEngine {
         request: InferenceRequest,
     ) -> InferenceResult<InferenceResponse> {
         let request_id = request.request_id;
-        let start_time = Instant::now();
 
         // Apply timeout
         let processing_timeout = request
@@ -314,14 +287,6 @@ impl UniLLMInferenceEngine {
             self.execute_inference_pipeline(request).await
         })
         .await;
-
-        // Update metrics
-        let processing_time = start_time.elapsed();
-        let success = result.is_ok();
-
-        // if let Ok(metrics_collector) = self.metrics_collector.try_lock() { // Temporarily disabled
-        //     // In a real implementation, update metrics here
-        // }
 
         match result {
             Ok(inner_result) => inner_result,
@@ -345,9 +310,9 @@ impl UniLLMInferenceEngine {
         // Step 1: Analyze request for cache opportunities
         let cache_analysis = self.analyze_cache_opportunities(&request).await?;
 
-        // Step 2: Schedule execution with cache-aware optimization
-        let schedule_info = self
-            .scheduler
+        // Step 2: Schedule execution with cache-aware optimization. The
+        // placement decision is not consumed by generation yet.
+        self.scheduler
             .schedule_request(
                 &scheduler::InferenceRequest {
                     prompt: request.prompt.clone(),
@@ -362,17 +327,7 @@ impl UniLLMInferenceEngine {
             .map_err(|e| InferenceError::Internal(format!("Scheduling failed: {}", e)))?;
 
         // Step 3: Execute inference with optimized kernels
-        let generation_result = self
-            .execute_generation(
-                &request,
-                &ScheduleInfo {
-                    gpu_id: schedule_info.gpu_id,
-                    memory_pressure: schedule_info.memory_pressure,
-                    batch_position: schedule_info.batch_position,
-                    estimated_latency: schedule_info.estimated_latency,
-                },
-            )
-            .await?;
+        let generation_result = self.execute_generation(&request).await?;
 
         // Step 4: Build final response
         let response = self.build_response(request_id, generation_result).await?;
@@ -397,10 +352,7 @@ impl UniLLMInferenceEngine {
         );
 
         Ok(CacheAnalysis {
-            cache_key,
             hit_probability: cache_info.hit_probability as f32,
-            cached_tokens: 0,
-            cache_tier: format!("{:?}", cache_info.optimal_tier),
             prefix_length: cache_info.shared_prefix_length,
         })
     }
@@ -409,7 +361,6 @@ impl UniLLMInferenceEngine {
     async fn execute_generation(
         &self,
         request: &InferenceRequest,
-        _schedule_info: &ScheduleInfo,
     ) -> InferenceResult<GenerationResult> {
         let generation_start = Instant::now();
 
@@ -469,17 +420,6 @@ impl UniLLMInferenceEngine {
                 cache_hit_rate: 0.7,
                 memory_usage_mb: 1024.0,
             },
-            cache_info: CacheInfo {
-                hit_rate: 0.7,
-                size: 1024,
-                cached_tokens: 50,
-                cache_tier: "L1_radix".to_string(),
-                prefix_cached: true,
-            },
-            resource_usage: ResourceUsage {
-                gpu_memory_used: 1024,
-                cpu_memory_used: 512,
-            },
         })
     }
 
@@ -525,7 +465,6 @@ impl UniLLMInferenceEngine {
 
     /// Start metrics collection background task
     async fn start_metrics_collection(&self) {
-        let metrics_collector = Arc::clone(&self.metrics_collector);
         let performance_monitor = Arc::clone(&self.performance_monitor);
         let shutdown_signal = Arc::clone(&self.shutdown_signal);
         let running = Arc::clone(&self.running);
@@ -557,7 +496,6 @@ impl UniLLMInferenceEngine {
     /// Start batch processing worker
     async fn start_batch_worker(&self) {
         let request_queue = Arc::clone(&self.request_queue);
-        let batch_processor = Arc::clone(&self.batch_processor);
         let shutdown_signal = Arc::clone(&self.shutdown_signal);
         let running = Arc::clone(&self.running);
 
@@ -622,7 +560,7 @@ impl UniLLMInferenceEngine {
 impl InferenceEngine for UniLLMInferenceEngine {
     async fn process_request(
         &self,
-        mut request: InferenceRequest,
+        request: InferenceRequest,
     ) -> InferenceResult<InferenceResponse> {
         // Check if engine is running
         if !self.is_running().await {
@@ -673,7 +611,7 @@ impl InferenceEngine for UniLLMInferenceEngine {
     }
 
     async fn health_check(&self) -> InferenceResult<EngineHealth> {
-        let (pending, processing, completed) = {
+        let (pending, processing, _completed) = {
             let queue = self.request_queue.read().await;
             queue.stats()
         };
@@ -705,19 +643,8 @@ impl InferenceEngine for UniLLMInferenceEngine {
 
 #[derive(Debug, Clone)]
 struct CacheAnalysis {
-    cache_key: String,
     hit_probability: f32,
-    cached_tokens: usize,
-    cache_tier: String,
     prefix_length: usize,
-}
-
-#[derive(Debug, Clone)]
-struct ScheduleInfo {
-    gpu_id: usize,
-    memory_pressure: f32, // Temporarily use f32 instead of kernels::MemoryPressureLevel
-    batch_position: Option<usize>,
-    estimated_latency: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -725,6 +652,4 @@ struct GenerationResult {
     text: String,
     tokens: Vec<TokenInfo>,
     stats: GenerationStats,
-    cache_info: CacheInfo,
-    resource_usage: ResourceUsage,
 }

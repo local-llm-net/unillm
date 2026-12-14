@@ -26,6 +26,12 @@ impl BatchId {
     }
 }
 
+impl Default for BatchId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A batch of requests for processing
 #[derive(Debug, Clone)]
 pub struct Batch {
@@ -42,15 +48,6 @@ pub struct Batch {
 struct ActiveBatch {
     batch: Batch,
     started_at: Instant,
-    progress: BatchProgress,
-}
-
-/// Batch processing progress
-#[derive(Debug)]
-struct BatchProgress {
-    completed_requests: usize,
-    total_requests: usize,
-    estimated_remaining_time: Duration,
 }
 
 /// Batching strategies for different workload patterns
@@ -75,12 +72,8 @@ pub enum BatchingStrategy {
 struct BatchPerformanceRecord {
     strategy: BatchingStrategy,
     batch_size: usize,
-    average_sequence_length: f32,
-    processing_time: Duration,
     throughput_tokens_per_second: f32,
     average_latency_ms: f32,
-    cache_hit_rate: f32,
-    gpu_utilization: f32,
     timestamp: Instant,
 }
 
@@ -139,17 +132,13 @@ impl BatchProcessor {
         let mut pending_batches = self.pending_batches.write().await;
 
         // Check for ready batches (either full or timed out)
-        while let Some(batch) = pending_batches.front() {
-            if self.is_batch_ready(batch).await {
-                return pending_batches.pop_front();
-            } else if batch.created_at.elapsed()
-                > Duration::from_millis(self.config.batch_timeout_ms)
-            {
-                // Force process timed out batch
-                return pending_batches.pop_front();
-            } else {
-                break;
-            }
+        // Only the front batch is considered, to preserve FIFO order.
+        let batch = pending_batches.front()?;
+        // Process it if ready, or force-process it if it has timed out
+        if self.is_batch_ready(batch).await
+            || batch.created_at.elapsed() > Duration::from_millis(self.config.batch_timeout_ms)
+        {
+            return pending_batches.pop_front();
         }
 
         None
@@ -159,11 +148,6 @@ impl BatchProcessor {
     pub async fn start_batch(&self, batch: Batch) -> InferenceResult<()> {
         let active_batch = ActiveBatch {
             started_at: Instant::now(),
-            progress: BatchProgress {
-                completed_requests: 0,
-                total_requests: batch.requests.len(),
-                estimated_remaining_time: batch.estimated_processing_time,
-            },
             batch,
         };
 
@@ -201,7 +185,7 @@ impl BatchProcessor {
         let mut remaining_requests = requests;
 
         // Sort by priority first
-        remaining_requests.sort_by(|a, b| b.metadata.priority.cmp(&a.metadata.priority));
+        remaining_requests.sort_by_key(|r| std::cmp::Reverse(r.metadata.priority));
 
         while !remaining_requests.is_empty() {
             let group = self.form_optimal_batch(&mut remaining_requests).await;
@@ -381,34 +365,13 @@ impl BatchProcessor {
         let throughput = total_tokens as f64 / processing_time.as_secs_f64();
         let avg_latency =
             results.iter().map(|r| r.stats.total_time_ms).sum::<f64>() / results.len() as f64;
-        let avg_cache_hit_rate = results
-            .iter()
-            .map(|r| r.metadata.cache_info.hit_rate)
-            .sum::<f32>()
-            / results.len() as f32;
-        let avg_gpu_utilization = results
-            .iter()
-            .map(|r| r.metadata.resource_usage.gpu_utilization)
-            .sum::<f32>()
-            / results.len() as f32;
-
-        let avg_sequence_length = batch
-            .requests
-            .iter()
-            .map(|r| r.prompt.len() as f32)
-            .sum::<f32>()
-            / batch.requests.len() as f32;
 
         // Store performance record (this would be used by the optimizer)
         let _record = BatchPerformanceRecord {
             strategy: batch.strategy.clone(),
             batch_size: batch.requests.len(),
-            average_sequence_length: avg_sequence_length,
-            processing_time,
             throughput_tokens_per_second: throughput as f32,
             average_latency_ms: avg_latency as f32,
-            cache_hit_rate: avg_cache_hit_rate,
-            gpu_utilization: avg_gpu_utilization,
             timestamp: Instant::now(),
         };
 
@@ -423,8 +386,8 @@ impl BatchProcessor {
         let pending_requests: usize = pending_batches.iter().map(|b| b.requests.len()).sum();
 
         let active_requests: usize = active_batches
-            .iter()
-            .map(|(_, b)| b.batch.requests.len())
+            .values()
+            .map(|b| b.batch.requests.len())
             .sum();
 
         BatchStats {
@@ -459,8 +422,8 @@ impl BatchOptimizer {
     /// Recommend optimal batching strategy based on current conditions
     pub async fn recommend_strategy(
         &self,
-        current_load: f32,
-        average_latency: f32,
+        _current_load: f32,
+        _average_latency: f32,
     ) -> BatchingStrategy {
         let history = self.performance_history.read().await;
 
@@ -539,6 +502,12 @@ impl BatchOptimizer {
             max_batch_size: optimal_batch_size,
             ..current_criteria
         }
+    }
+}
+
+impl Default for BatchOptimizer {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
