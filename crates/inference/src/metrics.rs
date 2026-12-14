@@ -1,4 +1,4 @@
-use crate::types::{RequestId, InferenceError, InferenceResult};
+use crate::types::{InferenceError, InferenceResult, RequestId};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -500,25 +500,25 @@ impl PerformanceCollector {
         let timeline = self.request_timeline.lock().unwrap();
         let now = Instant::now();
 
-        let completed_requests = timeline.iter()
-            .filter(|r| r.completed_at.is_some())
-            .count() as u64;
+        let completed_requests =
+            timeline.iter().filter(|r| r.completed_at.is_some()).count() as u64;
 
-        let failed_requests = timeline.iter()
-            .filter(|r| r.error.is_some())
-            .count() as u64;
+        let failed_requests = timeline.iter().filter(|r| r.error.is_some()).count() as u64;
 
-        let active_requests = timeline.iter()
+        let active_requests = timeline
+            .iter()
             .filter(|r| r.started_at.is_some() && r.completed_at.is_none() && r.error.is_none())
             .count() as u64;
 
-        let queued_requests = timeline.iter()
-            .filter(|r| r.started_at.is_none())
-            .count() as u64;
+        let queued_requests = timeline.iter().filter(|r| r.started_at.is_none()).count() as u64;
 
         // Calculate average queue time
-        let queue_times: Vec<f32> = timeline.iter()
-            .filter_map(|r| r.started_at.map(|started| started.duration_since(r.submitted_at).as_millis() as f32))
+        let queue_times: Vec<f32> = timeline
+            .iter()
+            .filter_map(|r| {
+                r.started_at
+                    .map(|started| started.duration_since(r.submitted_at).as_millis() as f32)
+            })
             .collect();
 
         let average_queue_time_ms = if !queue_times.is_empty() {
@@ -528,7 +528,8 @@ impl PerformanceCollector {
         };
 
         // Calculate average processing time
-        let processing_times: Vec<f32> = timeline.iter()
+        let processing_times: Vec<f32> = timeline
+            .iter()
             .filter_map(|r| {
                 if let (Some(started), Some(completed)) = (r.started_at, r.completed_at) {
                     Some(completed.duration_since(started).as_millis() as f32)
@@ -545,7 +546,8 @@ impl PerformanceCollector {
         };
 
         // Calculate requests per second (last minute)
-        let recent_completions = timeline.iter()
+        let recent_completions = timeline
+            .iter()
             .filter(|r| {
                 if let Some(completed) = r.completed_at {
                     now.duration_since(completed) < Duration::from_secs(60)
@@ -558,7 +560,8 @@ impl PerformanceCollector {
         let requests_per_second = recent_completions / 60.0;
 
         // Calculate completion rate
-        let total_requests = completed_requests + failed_requests + active_requests + queued_requests;
+        let total_requests =
+            completed_requests + failed_requests + active_requests + queued_requests;
         let completion_rate = if total_requests > 0 {
             completed_requests as f32 / total_requests as f32
         } else {
@@ -595,7 +598,8 @@ impl PerformanceCollector {
 
         // Calculate throughput from recent completions
         let timeline = self.request_timeline.lock().unwrap();
-        let recent_tokens: usize = timeline.iter()
+        let recent_tokens: usize = timeline
+            .iter()
             .filter(|r| {
                 if let Some(completed) = r.completed_at {
                     Instant::now().duration_since(completed) < Duration::from_secs(60)
@@ -615,7 +619,8 @@ impl PerformanceCollector {
         let batch_efficiency = 0.85; // Mock value
 
         // Calculate average GPU utilization
-        let gpu_utilizations: Vec<f32> = timeline.iter()
+        let gpu_utilizations: Vec<f32> = timeline
+            .iter()
             .filter(|r| r.completed_at.is_some())
             .map(|r| r.gpu_utilization)
             .collect();
@@ -645,7 +650,8 @@ impl PerformanceCollector {
         let total_errors = error_log.len() as u64;
 
         // Errors in the last hour
-        let recent_errors = error_log.iter()
+        let recent_errors = error_log
+            .iter()
             .filter(|e| now.duration_since(e.timestamp) < Duration::from_secs(3600))
             .count() as f32;
 

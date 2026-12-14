@@ -1,4 +1,4 @@
-use crate::types::{RequestId, TokenInfo, GenerationStats, InferenceError};
+use crate::types::{GenerationStats, InferenceError, RequestId, TokenInfo};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -135,7 +135,12 @@ pub struct ResponseStream {
 
 impl ResponseStream {
     /// Create a new response stream
-    pub fn new(request_id: RequestId) -> (Self, mpsc::UnboundedSender<Result<ResponseChunk, InferenceError>>) {
+    pub fn new(
+        request_id: RequestId,
+    ) -> (
+        Self,
+        mpsc::UnboundedSender<Result<ResponseChunk, InferenceError>>,
+    ) {
         let (sender, receiver) = mpsc::unbounded_channel();
         let stream = Self {
             receiver,
@@ -182,7 +187,7 @@ impl ResponseStream {
                         final_stats = chunk.partial_stats;
                         break;
                     }
-                },
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -191,7 +196,11 @@ impl ResponseStream {
         Ok(InferenceResponse {
             request_id: self.request_id,
             text: cumulative_text,
-            tokens: if tokens.is_empty() { None } else { Some(tokens.clone()) },
+            tokens: if tokens.is_empty() {
+                None
+            } else {
+                Some(tokens.clone())
+            },
             stats: final_stats.unwrap_or_else(|| GenerationStats {
                 prompt_tokens: 0,
                 completion_tokens: tokens.len(),
@@ -336,7 +345,10 @@ impl InferenceResponse {
 
     /// Check if generation was successful
     pub fn is_success(&self) -> bool {
-        !matches!(self.finish_reason, FinishReason::Error(_) | FinishReason::Aborted | FinishReason::Timeout)
+        !matches!(
+            self.finish_reason,
+            FinishReason::Error(_) | FinishReason::Aborted | FinishReason::Timeout
+        )
     }
 
     /// Get total processing time
@@ -370,7 +382,10 @@ pub struct StreamSender {
 
 impl StreamSender {
     /// Create a new stream sender
-    pub fn new(request_id: RequestId, sender: mpsc::UnboundedSender<Result<ResponseChunk, InferenceError>>) -> Self {
+    pub fn new(
+        request_id: RequestId,
+        sender: mpsc::UnboundedSender<Result<ResponseChunk, InferenceError>>,
+    ) -> Self {
         Self {
             sender,
             request_id,
@@ -380,7 +395,11 @@ impl StreamSender {
     }
 
     /// Send a text delta chunk
-    pub fn send_delta(&mut self, delta: String, token: Option<TokenInfo>) -> Result<(), InferenceError> {
+    pub fn send_delta(
+        &mut self,
+        delta: String,
+        token: Option<TokenInfo>,
+    ) -> Result<(), InferenceError> {
         self.cumulative_text.push_str(&delta);
 
         let chunk = ResponseChunk {
@@ -393,7 +412,8 @@ impl StreamSender {
             partial_stats: None,
         };
 
-        self.sender.send(Ok(chunk))
+        self.sender
+            .send(Ok(chunk))
             .map_err(|_| InferenceError::Internal("Failed to send chunk".to_string()))?;
 
         self.chunk_index += 1;
@@ -401,7 +421,11 @@ impl StreamSender {
     }
 
     /// Send the final chunk with completion information
-    pub fn send_final(&mut self, finish_reason: FinishReason, stats: Option<GenerationStats>) -> Result<(), InferenceError> {
+    pub fn send_final(
+        &mut self,
+        finish_reason: FinishReason,
+        stats: Option<GenerationStats>,
+    ) -> Result<(), InferenceError> {
         let chunk = ResponseChunk {
             request_id: self.request_id,
             delta: String::new(),
@@ -412,7 +436,8 @@ impl StreamSender {
             partial_stats: stats,
         };
 
-        self.sender.send(Ok(chunk))
+        self.sender
+            .send(Ok(chunk))
             .map_err(|_| InferenceError::Internal("Failed to send final chunk".to_string()))?;
 
         Ok(())
@@ -420,7 +445,8 @@ impl StreamSender {
 
     /// Send an error
     pub fn send_error(&self, error: InferenceError) -> Result<(), InferenceError> {
-        self.sender.send(Err(error))
+        self.sender
+            .send(Err(error))
             .map_err(|_| InferenceError::Internal("Failed to send error".to_string()))?;
 
         Ok(())

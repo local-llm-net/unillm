@@ -10,25 +10,25 @@
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use runtime::service::InferenceService;
-use runtime::model_core::{GenerationConfig, GenerationMetrics, Model, ModelRunner, ModelWeights};
-use runtime::server::{ServerConfig, create_shared_state_with_config};
-use runtime::models_v2::llama::{LlamaConfig, LlamaModelV2};
-use runtime::models_v2::qwen::QwenModelV2;
-use runtime::models_v2::mistral::MistralModelV2;
-use runtime::models_v2::gemma::GemmaModelV2;
-use runtime::models_v2::phi::PhiModelV2;
-use runtime::models_v2::deepseek::DeepSeekModelV2;
-use runtime::models_v2::mixtral::MixtralModelV2;
-use runtime::models_v2::yi::YiModelV2;
-use runtime::ollama::OllamaRegistry;
-use runtime::tokenizer::Tokenizer;
-use runtime::weight_loader_core::UnifiedWeightLoader;
-use runtime::chat_template::{ChatMessage, ChatTemplateFormat};
-use inference::UniLLMInferenceEngine;
+use inference::request::RequestBuilder;
 use inference::types::SamplingParams;
 use inference::InferenceEngine;
-use inference::request::RequestBuilder;
+use inference::UniLLMInferenceEngine;
+use runtime::chat_template::{ChatMessage, ChatTemplateFormat};
+use runtime::model_core::{GenerationConfig, GenerationMetrics, Model, ModelRunner, ModelWeights};
+use runtime::models_v2::deepseek::DeepSeekModelV2;
+use runtime::models_v2::gemma::GemmaModelV2;
+use runtime::models_v2::llama::{LlamaConfig, LlamaModelV2};
+use runtime::models_v2::mistral::MistralModelV2;
+use runtime::models_v2::mixtral::MixtralModelV2;
+use runtime::models_v2::phi::PhiModelV2;
+use runtime::models_v2::qwen::QwenModelV2;
+use runtime::models_v2::yi::YiModelV2;
+use runtime::ollama::OllamaRegistry;
+use runtime::server::{create_shared_state_with_config, ServerConfig};
+use runtime::service::InferenceService;
+use runtime::tokenizer::Tokenizer;
+use runtime::weight_loader_core::UnifiedWeightLoader;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -147,12 +147,8 @@ impl ModelRunner for LlamaRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -181,12 +177,8 @@ impl ModelRunner for QwenRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -215,12 +207,8 @@ impl ModelRunner for MistralRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -249,12 +237,8 @@ impl ModelRunner for GemmaRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -283,12 +267,8 @@ impl ModelRunner for PhiRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -317,12 +297,8 @@ impl ModelRunner for DeepSeekRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -351,12 +327,8 @@ impl ModelRunner for MixtralRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -385,12 +357,8 @@ impl ModelRunner for YiRunner {
         config: &GenerationConfig,
         callback: &mut dyn FnMut(u32, &str) -> bool,
     ) -> Result<Vec<u32>> {
-        self.model.generate_streaming_with_tokenizer(
-            &self.tokenizer,
-            tokens,
-            config,
-            callback,
-        )
+        self.model
+            .generate_streaming_with_tokenizer(&self.tokenizer, tokens, config, callback)
     }
 
     fn eos_token_id(&self) -> u32 {
@@ -466,7 +434,17 @@ async fn main() -> Result<()> {
             timeout,
             engine,
         }) => {
-            return serve(model, host, *port, *concurrency, *ctx_size, gpu, *timeout, *engine).await;
+            return serve(
+                model,
+                host,
+                *port,
+                *concurrency,
+                *ctx_size,
+                gpu,
+                *timeout,
+                *engine,
+            )
+            .await;
         }
         None => {}
     }
@@ -538,7 +516,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(LlamaRunner { model, tokenizer, config })
+            Box::new(LlamaRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "qwen" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -555,7 +537,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(QwenRunner { model, tokenizer, config })
+            Box::new(QwenRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "mistral" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -572,7 +558,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(MistralRunner { model, tokenizer, config })
+            Box::new(MistralRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "gemma" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -588,7 +578,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(GemmaRunner { model, tokenizer, config })
+            Box::new(GemmaRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "phi" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -604,7 +598,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(PhiRunner { model, tokenizer, config })
+            Box::new(PhiRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "deepseek" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -621,7 +619,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(DeepSeekRunner { model, tokenizer, config })
+            Box::new(DeepSeekRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "mixtral" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -638,7 +640,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(MixtralRunner { model, tokenizer, config })
+            Box::new(MixtralRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         "yi" => {
             let mut config = if let Some(ref gguf_config) = weights.gguf_config {
@@ -655,7 +661,11 @@ fn load_model_runner(
             if !matches!(device, runtime::Device::CPU) {
                 model.to_device(&device)?;
             }
-            Box::new(YiRunner { model, tokenizer, config })
+            Box::new(YiRunner {
+                model,
+                tokenizer,
+                config,
+            })
         }
         _ => {
             anyhow::bail!("Unsupported architecture: {}. Supported: llama, qwen, mistral, gemma, phi, deepseek, mixtral, yi", arch)
@@ -674,9 +684,13 @@ fn parse_device(gpu: &str) -> runtime::Device {
         "cuda" | "cuda:0" => runtime::Device::CUDA(0),
         "auto" => {
             #[cfg(target_os = "macos")]
-            { return runtime::Device::Metal(0); }
+            {
+                return runtime::Device::Metal(0);
+            }
             #[cfg(not(target_os = "macos"))]
-            { runtime::Device::CPU }
+            {
+                runtime::Device::CPU
+            }
         }
         _ => runtime::Device::CPU,
     }
@@ -690,12 +704,15 @@ async fn run_generation(model_name: &str, prompt: &str, cli: &Cli) -> Result<()>
     let mut metrics = GenerationMetrics::new();
 
     let model_path = resolve_model_path(model_name).await?;
-    let (runner, arch, _ctx_size) = load_model_runner(&model_path, cli.ctx_size, &cli.gpu, &mut metrics)?;
+    let (runner, arch, _ctx_size) =
+        load_model_runner(&model_path, cli.ctx_size, &cli.gpu, &mut metrics)?;
 
     if cli.verbose {
         eprintln!(
             "Model loaded: architecture={}, context={}, {:.0}ms",
-            arch, runner.context_size(), metrics.model_load_ms
+            arch,
+            runner.context_size(),
+            metrics.model_load_ms
         );
     }
 
@@ -721,20 +738,16 @@ async fn run_generation(model_name: &str, prompt: &str, cli: &Cli) -> Result<()>
     let mut prefill_time = 0.0f64;
     let mut gen_tokens = 0usize;
 
-    runner.generate_streaming(
-        &prompt_tokens,
-        &gen_config,
-        &mut |_token_id, text| {
-            if !prefill_done {
-                prefill_time = gen_start.elapsed().as_secs_f64() * 1000.0;
-                prefill_done = true;
-            }
-            gen_tokens += 1;
-            print!("{}", text);
-            std::io::stdout().flush().ok();
-            true
-        },
-    )?;
+    runner.generate_streaming(&prompt_tokens, &gen_config, &mut |_token_id, text| {
+        if !prefill_done {
+            prefill_time = gen_start.elapsed().as_secs_f64() * 1000.0;
+            prefill_done = true;
+        }
+        gen_tokens += 1;
+        print!("{}", text);
+        std::io::stdout().flush().ok();
+        true
+    })?;
 
     println!();
 
@@ -757,12 +770,14 @@ async fn run_generation(model_name: &str, prompt: &str, cli: &Cli) -> Result<()>
 async fn run_interactive(model_name: &str, cli: &Cli) -> Result<()> {
     let mut metrics = GenerationMetrics::new();
     let model_path = resolve_model_path(model_name).await?;
-    let (runner, arch, _ctx_size) = load_model_runner(&model_path, cli.ctx_size, &cli.gpu, &mut metrics)?;
+    let (runner, arch, _ctx_size) =
+        load_model_runner(&model_path, cli.ctx_size, &cli.gpu, &mut metrics)?;
 
     eprintln!("Model loaded in {:.0}ms", metrics.model_load_ms);
     eprintln!(
         "Architecture: {} | Context: {}",
-        arch, runner.context_size()
+        arch,
+        runner.context_size()
     );
     eprintln!("Type your message and press Enter. Type 'quit' or Ctrl+C to exit.\n");
 
@@ -816,16 +831,13 @@ async fn run_interactive(model_name: &str, cli: &Cli) -> Result<()> {
         let gen_start = Instant::now();
         let mut response_text = String::new();
 
-        let result = runner.generate_streaming(
-            &prompt_tokens,
-            &gen_config,
-            &mut |_token_id, text| {
+        let result =
+            runner.generate_streaming(&prompt_tokens, &gen_config, &mut |_token_id, text| {
                 response_text.push_str(text);
                 print!("{}", text);
                 std::io::stdout().flush().ok();
                 true
-            },
-        );
+            });
 
         println!();
 
@@ -929,7 +941,8 @@ async fn serve(
 
     let state = if use_engine {
         let arc_runner: std::sync::Arc<dyn runtime::model_core::ModelRunner> = {
-            let (runner2, _arch2, _ctx2) = load_model_runner(&model_path, ctx_size, gpu, &mut GenerationMetrics::new())?;
+            let (runner2, _arch2, _ctx2) =
+                load_model_runner(&model_path, ctx_size, gpu, &mut GenerationMetrics::new())?;
             std::sync::Arc::from(runner2)
         };
         let engine = create_engine_from_runner(arc_runner, concurrency)?;
@@ -943,13 +956,7 @@ async fn serve(
             cancel,
         )
     } else {
-        create_shared_state_with_config(
-            service,
-            model_name.to_string(),
-            arch,
-            config,
-            cancel,
-        )
+        create_shared_state_with_config(service, model_name.to_string(), arch, config, cancel)
     };
 
     runtime::server::start_server(state, host, port).await
@@ -990,10 +997,14 @@ impl runtime::server::EngineProcessor for EngineProcessorAdapter {
             .build();
 
         if !self.engine.is_running().await {
-            self.engine.start().await.map_err(|e| format!("Engine start failed: {}", e))?;
+            self.engine
+                .start()
+                .await
+                .map_err(|e| format!("Engine start failed: {}", e))?;
         }
 
-        let response = self.engine
+        let response = self
+            .engine
             .process_request(request)
             .await
             .map_err(|e| format!("Engine error: {}", e))?;
@@ -1015,13 +1026,16 @@ fn create_engine_from_runner(
     let rt = tokio::runtime::Handle::current();
     let tokenizer = runtime::tokenizer::Tokenizer::new();
 
-    let engine = rt.block_on(UniLLMInferenceEngine::new_cpu(
-        model,
-        tokenizer,
-        concurrency,
-    )).map_err(|e| anyhow::anyhow!("Engine creation failed: {}", e))?;
+    let engine = rt
+        .block_on(UniLLMInferenceEngine::new_cpu(
+            model,
+            tokenizer,
+            concurrency,
+        ))
+        .map_err(|e| anyhow::anyhow!("Engine creation failed: {}", e))?;
 
-    rt.block_on(engine.start()).map_err(|e| anyhow::anyhow!("Engine start failed: {}", e))?;
+    rt.block_on(engine.start())
+        .map_err(|e| anyhow::anyhow!("Engine start failed: {}", e))?;
 
     Ok(std::sync::Arc::new(EngineProcessorAdapter { engine }))
 }

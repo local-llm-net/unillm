@@ -4,8 +4,8 @@
 
 use runtime::{
     inference::InferencePipelineBuilder,
-    models_v2::llama::LlamaConfig,
     model_core::{GenerationConfig, ModelConfig},
+    models_v2::llama::LlamaConfig,
 };
 
 fn main() -> anyhow::Result<()> {
@@ -25,8 +25,12 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
 
-    println!("📝 Model config: vocab_size={}, hidden_size={}, layers={}",
-             config.vocab_size(), config.hidden_size(), config.num_layers());
+    println!(
+        "📝 Model config: vocab_size={}, hidden_size={}, layers={}",
+        config.vocab_size(),
+        config.hidden_size(),
+        config.num_layers()
+    );
 
     // Create pipeline
     let pipeline = InferencePipelineBuilder::new()
@@ -52,7 +56,7 @@ fn main() -> anyhow::Result<()> {
             println!("✅ Generation successful!");
             println!("📤 Input:  '{}'", prompt);
             println!("📥 Output: '{}'", output);
-        },
+        }
         Err(e) => {
             println!("❌ Generation failed: {}", e);
             return Err(e.into()); // Convert ModelError to anyhow::Error

@@ -9,10 +9,10 @@
 //! - Weight path uses `.attention.` instead of `.self_attn.`
 //! - Weight path uses `.feed_forward.` instead of `.mlp.`
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// InternLM model configuration using the model_config macro
 model_config!(InternLMConfig {
@@ -109,14 +109,10 @@ impl Model for InternLMModelV2 {
         let embed_tokens = ops_fn::zeros(
             &[config.vocab_size, config.hidden_size],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
-        let norm = ops_fn::zeros(
-            &[config.hidden_size],
-            DataType::Float32,
-            &device
-        )?;
+        let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             embed_tokens.clone()
@@ -124,7 +120,7 @@ impl Model for InternLMModelV2 {
             ops_fn::zeros(
                 &[config.hidden_size, config.vocab_size],
                 DataType::Float32,
-                &device
+                &device,
             )?
         };
 
@@ -172,17 +168,26 @@ impl Model for InternLMModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Text { input_ids, attention_mask, .. } => {
+            ModelInputs::Text {
+                input_ids,
+                attention_mask,
+                ..
+            } => {
                 // 1. Token embedding
                 let mut hidden_states = ops_fn::embedding(input_ids, &self.embed_tokens)?;
 
                 // 2. Apply transformer layers (with RoPE)
                 for layer in &self.layers {
-                    hidden_states = layer.forward(&hidden_states, attention_mask.as_ref(), self.config.rope_theta)?;
+                    hidden_states = layer.forward(
+                        &hidden_states,
+                        attention_mask.as_ref(),
+                        self.config.rope_theta,
+                    )?;
                 }
 
                 // 3. Final layer norm
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
+                hidden_states =
+                    ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
 
                 // 4. Language modeling head
                 let logits = ops_fn::matmul(&hidden_states, &self.lm_head)?;
@@ -200,7 +205,9 @@ impl Model for InternLMModelV2 {
                 };
                 self.forward(&text_inputs)
             }
-            _ => Err(anyhow::anyhow!("InternLM model only supports text and multimodal inputs")),
+            _ => Err(anyhow::anyhow!(
+                "InternLM model only supports text and multimodal inputs"
+            )),
         }
     }
 
@@ -216,7 +223,8 @@ impl Model for InternLMModelV2 {
         for _ in 0..config.max_new_tokens {
             // Create input tensor from current tokens
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -246,9 +254,7 @@ impl Model for InternLMModelV2 {
                     .squeeze(0)?
             } else {
                 let seq_len = shape[0];
-                logits_candle
-                    .narrow(0, seq_len - 1, 1)?
-                    .squeeze(0)?
+                logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
             };
 
             // Convert to probabilities and sample
@@ -256,14 +262,13 @@ impl Model for InternLMModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 // Softmax
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -312,16 +317,17 @@ impl Model for InternLMModelV2 {
     }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = self.config.vocab_size * self.config.hidden_size +
-                        self.config.num_hidden_layers * (
-                            4 * self.config.hidden_size * self.config.hidden_size +
-                            3 * self.config.hidden_size * self.config.intermediate_size
-                        );
+        let param_size = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (4 * self.config.hidden_size * self.config.hidden_size
+                    + 3 * self.config.hidden_size * self.config.intermediate_size);
 
         let param_bytes = param_size * 4;
-        let kv_cache_bytes = 2 * self.config.num_hidden_layers *
-                           self.config.max_position_embeddings *
-                           self.config.hidden_size * 4;
+        let kv_cache_bytes = 2
+            * self.config.num_hidden_layers
+            * self.config.max_position_embeddings
+            * self.config.hidden_size
+            * 4;
 
         MemoryRequirements {
             gpu_memory: param_bytes,
@@ -351,7 +357,8 @@ impl InternLMLayer {
         let mlp = InternLMMLP::new(config, device)?;
 
         let input_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_attention_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_attention_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         Ok(Self {
             self_attn,
@@ -361,18 +368,26 @@ impl InternLMLayer {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // 1. Pre-attention layer norm
         let normed = ops_fn::layer_norm(hidden_states, &self.input_layernorm, None, 1e-6)?;
 
         // 2. Self attention (with RoPE)
-        let attn_output = self.self_attn.forward(&normed, attention_mask, rope_theta)?;
+        let attn_output = self
+            .self_attn
+            .forward(&normed, attention_mask, rope_theta)?;
 
         // 3. Residual connection
         let hidden_states = ops_fn::add(hidden_states, &attn_output)?;
 
         // 4. Pre-MLP layer norm
-        let normed = ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-6)?;
+        let normed =
+            ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-6)?;
 
         // 5. MLP
         let mlp_output = self.mlp.forward(&normed)?;
@@ -395,49 +410,67 @@ impl InternLMLayer {
             self.self_attn.v_proj = None;
         } else {
             // Fall back to separate Q/K/V projections
-            if let Some(q_proj) = weights.get(&format!("{}.attention.q_proj.weight", prefix))
-                .or_else(|| weights.get(&format!("{}.self_attn.q_proj.weight", prefix))) {
+            if let Some(q_proj) = weights
+                .get(&format!("{}.attention.q_proj.weight", prefix))
+                .or_else(|| weights.get(&format!("{}.self_attn.q_proj.weight", prefix)))
+            {
                 self.self_attn.q_proj = Some(ops_fn::transpose(q_proj)?);
             }
-            if let Some(k_proj) = weights.get(&format!("{}.attention.k_proj.weight", prefix))
-                .or_else(|| weights.get(&format!("{}.self_attn.k_proj.weight", prefix))) {
+            if let Some(k_proj) = weights
+                .get(&format!("{}.attention.k_proj.weight", prefix))
+                .or_else(|| weights.get(&format!("{}.self_attn.k_proj.weight", prefix)))
+            {
                 self.self_attn.k_proj = Some(ops_fn::transpose(k_proj)?);
             }
-            if let Some(v_proj) = weights.get(&format!("{}.attention.v_proj.weight", prefix))
-                .or_else(|| weights.get(&format!("{}.self_attn.v_proj.weight", prefix))) {
+            if let Some(v_proj) = weights
+                .get(&format!("{}.attention.v_proj.weight", prefix))
+                .or_else(|| weights.get(&format!("{}.self_attn.v_proj.weight", prefix)))
+            {
                 self.self_attn.v_proj = Some(ops_fn::transpose(v_proj)?);
             }
             self.self_attn.wqkv = None;
         }
 
         // Output projection - InternLM uses wo
-        if let Some(wo) = weights.get(&format!("{}.attention.wo.weight", prefix))
+        if let Some(wo) = weights
+            .get(&format!("{}.attention.wo.weight", prefix))
             .or_else(|| weights.get(&format!("{}.attention.o_proj.weight", prefix)))
-            .or_else(|| weights.get(&format!("{}.self_attn.o_proj.weight", prefix))) {
+            .or_else(|| weights.get(&format!("{}.self_attn.o_proj.weight", prefix)))
+        {
             self.self_attn.wo = ops_fn::transpose(wo)?;
         }
 
         // Load MLP weights - InternLM uses .feed_forward. with w1, w2, w3
-        if let Some(w1) = weights.get(&format!("{}.feed_forward.w1.weight", prefix))
-            .or_else(|| weights.get(&format!("{}.mlp.gate_proj.weight", prefix))) {
+        if let Some(w1) = weights
+            .get(&format!("{}.feed_forward.w1.weight", prefix))
+            .or_else(|| weights.get(&format!("{}.mlp.gate_proj.weight", prefix)))
+        {
             self.mlp.w1 = ops_fn::transpose(w1)?;
         }
-        if let Some(w2) = weights.get(&format!("{}.feed_forward.w2.weight", prefix))
-            .or_else(|| weights.get(&format!("{}.mlp.down_proj.weight", prefix))) {
+        if let Some(w2) = weights
+            .get(&format!("{}.feed_forward.w2.weight", prefix))
+            .or_else(|| weights.get(&format!("{}.mlp.down_proj.weight", prefix)))
+        {
             self.mlp.w2 = ops_fn::transpose(w2)?;
         }
-        if let Some(w3) = weights.get(&format!("{}.feed_forward.w3.weight", prefix))
-            .or_else(|| weights.get(&format!("{}.mlp.up_proj.weight", prefix))) {
+        if let Some(w3) = weights
+            .get(&format!("{}.feed_forward.w3.weight", prefix))
+            .or_else(|| weights.get(&format!("{}.mlp.up_proj.weight", prefix)))
+        {
             self.mlp.w3 = ops_fn::transpose(w3)?;
         }
 
         // Load layer norm weights (no transpose needed - 1D tensors)
-        if let Some(input_ln) = weights.get(&format!("{}.input_layernorm.weight", prefix))
-            .or_else(|| weights.get(&format!("{}.attention_norm.weight", prefix))) {
+        if let Some(input_ln) = weights
+            .get(&format!("{}.input_layernorm.weight", prefix))
+            .or_else(|| weights.get(&format!("{}.attention_norm.weight", prefix)))
+        {
             self.input_layernorm = input_ln.clone();
         }
-        if let Some(post_ln) = weights.get(&format!("{}.post_attention_layernorm.weight", prefix))
-            .or_else(|| weights.get(&format!("{}.ffn_norm.weight", prefix))) {
+        if let Some(post_ln) = weights
+            .get(&format!("{}.post_attention_layernorm.weight", prefix))
+            .or_else(|| weights.get(&format!("{}.ffn_norm.weight", prefix)))
+        {
             self.post_attention_layernorm = post_ln.clone();
         }
 
@@ -519,7 +552,11 @@ impl InternLMAttention {
         // Initialize packed QKV projection
         let wqkv_size = (num_heads + 2 * num_key_value_heads) * head_dim;
         let wqkv = ops_fn::zeros(&[config.hidden_size, wqkv_size], DataType::Float32, device)?;
-        let wo = ops_fn::zeros(&[num_heads * head_dim, config.hidden_size], DataType::Float32, device)?;
+        let wo = ops_fn::zeros(
+            &[num_heads * head_dim, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             wqkv: Some(wqkv),
@@ -534,7 +571,12 @@ impl InternLMAttention {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, _attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        _attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // Get batch and sequence length from hidden_states shape
         let shape = hidden_states.shape();
         let (batch_size, seq_len, _hidden_size) = if shape.len() == 3 {
@@ -559,12 +601,25 @@ impl InternLMAttention {
             let k = qkv_candle.narrow(2, q_size, kv_size)?;
             let v = qkv_candle.narrow(2, q_size + kv_size, kv_size)?;
 
-            (Tensor::from_candle(q), Tensor::from_candle(k), Tensor::from_candle(v))
+            (
+                Tensor::from_candle(q),
+                Tensor::from_candle(k),
+                Tensor::from_candle(v),
+            )
         } else {
             // Separate Q/K/V projections
-            let q_proj = self.q_proj.as_ref().ok_or_else(|| anyhow::anyhow!("Missing q_proj"))?;
-            let k_proj = self.k_proj.as_ref().ok_or_else(|| anyhow::anyhow!("Missing k_proj"))?;
-            let v_proj = self.v_proj.as_ref().ok_or_else(|| anyhow::anyhow!("Missing v_proj"))?;
+            let q_proj = self
+                .q_proj
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Missing q_proj"))?;
+            let k_proj = self
+                .k_proj
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Missing k_proj"))?;
+            let v_proj = self
+                .v_proj
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Missing v_proj"))?;
 
             let query_states = ops_fn::matmul(hidden_states, q_proj)?;
             let key_states = ops_fn::matmul(hidden_states, k_proj)?;
@@ -591,18 +646,31 @@ impl InternLMAttention {
             .transpose(1, 2)?;
 
         // 3. Apply RoPE (Rotary Position Embedding) to Q and K
-        let (q_with_rope, k_with_rope) = apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
+        let (q_with_rope, k_with_rope) =
+            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
 
         // 4. Handle GQA (Grouped Query Attention) - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
         let (k_expanded, v_expanded) = if num_groups > 1 {
             let k_rep = k_with_rope
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -642,9 +710,11 @@ impl InternLMAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // 6. Reshape back
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -674,9 +744,21 @@ impl InternLMAttention {
 
 impl InternLMMLP {
     fn new(config: &InternLMConfig, device: &Device) -> Result<Self> {
-        let w1 = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let w2 = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
-        let w3 = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
+        let w1 = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let w2 = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
+        let w3 = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             w1,
@@ -695,7 +777,12 @@ impl InternLMMLP {
         let gate_activated = match self.hidden_act.as_str() {
             "silu" | "swish" => ops_fn::silu(&gate_output)?,
             "gelu" => ops_fn::gelu(&gate_output)?,
-            _ => return Err(anyhow::anyhow!("Unsupported activation: {}", self.hidden_act)),
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Unsupported activation: {}",
+                    self.hidden_act
+                ))
+            }
         };
 
         // 3. Element-wise multiplication (gating)

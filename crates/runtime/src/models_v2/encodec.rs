@@ -2,10 +2,10 @@
 //!
 //! CNN-based encoder/decoder for audio compression using residual vector quantization
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(EncodecConfig {
     vocab_size: usize = 1024,  // Same as codebook_size for compatibility
@@ -106,7 +106,7 @@ pub struct EncodecLSTM {
 }
 
 pub struct ResidualVectorQuantizer {
-    codebooks: Vec<Tensor>,  // [num_codebooks, codebook_size, codebook_dim]
+    codebooks: Vec<Tensor>, // [num_codebooks, codebook_size, codebook_dim]
     codebook_size: usize,
     codebook_dim: usize,
     num_codebooks: usize,
@@ -122,7 +122,13 @@ impl Model for EncodecModelV2 {
         let decoder = EncodecDecoder::new(&config, &device)?;
         let quantizer = ResidualVectorQuantizer::new(&config, &device)?;
 
-        Ok(Self { config, device, encoder, decoder, quantizer })
+        Ok(Self {
+            config,
+            device,
+            encoder,
+            decoder,
+            quantizer,
+        })
     }
 
     fn from_weights(config: EncodecConfig, weights: ModelWeights) -> Result<Self> {
@@ -146,7 +152,7 @@ impl Model for EncodecModelV2 {
                 // Return encoded representation
                 Ok(ModelOutputs::Logits {
                     logits: decoded,
-                    hidden_states: Some(encoded)
+                    hidden_states: Some(encoded),
                 })
             }
             _ => Err(anyhow::anyhow!("Encodec requires audio input")),
@@ -154,14 +160,23 @@ impl Model for EncodecModelV2 {
     }
 
     fn generate(&self, _prompt: &str, _config: &GenerationConfig) -> Result<String> {
-        Err(anyhow::anyhow!("Encodec is a codec model, use encode/decode methods"))
+        Err(anyhow::anyhow!(
+            "Encodec is a codec model, use encode/decode methods"
+        ))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
         let p = self.config.hidden_size * self.config.num_filters * 1000 * 4;
-        MemoryRequirements { gpu_memory: p, cpu_memory: p / 4, kv_cache_memory: 0, peak_memory: p * 2 }
+        MemoryRequirements {
+            gpu_memory: p,
+            cpu_memory: p / 4,
+            kv_cache_memory: 0,
+            peak_memory: p * 2,
+        }
     }
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
@@ -182,7 +197,11 @@ impl EncodecEncoder {
         for &ratio in &config.upsampling_ratios {
             let out_channels = channels * 2;
             down_blocks.push(EncodecDownsampleBlock::new(
-                channels, out_channels, ratio, config.num_residual_layers, device
+                channels,
+                out_channels,
+                ratio,
+                config.num_residual_layers,
+                device,
             )?);
             channels = out_channels;
         }
@@ -193,7 +212,12 @@ impl EncodecEncoder {
         // Optional LSTM for sequential modeling
         let lstm = Some(EncodecLSTM::new(config.hidden_size, 2, device)?);
 
-        Ok(Self { conv_in, down_blocks, conv_out, lstm })
+        Ok(Self {
+            conv_in,
+            down_blocks,
+            conv_out,
+            lstm,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -242,15 +266,25 @@ impl EncodecDecoder {
                 channels / 2
             };
             up_blocks.push(EncodecUpsampleBlock::new(
-                channels, out_channels, ratio, config.num_residual_layers, device
+                channels,
+                out_channels,
+                ratio,
+                config.num_residual_layers,
+                device,
             )?);
             channels = out_channels;
         }
 
         // Output conv: num_filters -> audio_channels
-        let conv_out = EncodecConv1d::new(config.num_filters, config.audio_channels, 7, 1, 3, device)?;
+        let conv_out =
+            EncodecConv1d::new(config.num_filters, config.audio_channels, 7, 1, 3, device)?;
 
-        Ok(Self { conv_in, up_blocks, conv_out, lstm })
+        Ok(Self {
+            conv_in,
+            up_blocks,
+            conv_out,
+            lstm,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -271,7 +305,13 @@ impl EncodecDecoder {
 }
 
 impl EncodecDownsampleBlock {
-    fn new(in_channels: usize, out_channels: usize, ratio: usize, num_residual: usize, device: &Device) -> Result<Self> {
+    fn new(
+        in_channels: usize,
+        out_channels: usize,
+        ratio: usize,
+        num_residual: usize,
+        device: &Device,
+    ) -> Result<Self> {
         let mut conv_layers = Vec::new();
         let mut residual_layers = Vec::new();
 
@@ -281,12 +321,30 @@ impl EncodecDownsampleBlock {
         }
 
         // Pre-downsample conv
-        conv_layers.push(EncodecConv1d::new(in_channels, in_channels, 3, 1, 1, device)?);
+        conv_layers.push(EncodecConv1d::new(
+            in_channels,
+            in_channels,
+            3,
+            1,
+            1,
+            device,
+        )?);
 
         // Downsample conv with stride
-        let downsample = EncodecConv1d::new(in_channels, out_channels, ratio * 2, ratio, ratio / 2, device)?;
+        let downsample = EncodecConv1d::new(
+            in_channels,
+            out_channels,
+            ratio * 2,
+            ratio,
+            ratio / 2,
+            device,
+        )?;
 
-        Ok(Self { conv_layers, downsample, residual_layers })
+        Ok(Self {
+            conv_layers,
+            downsample,
+            residual_layers,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -305,22 +363,40 @@ impl EncodecDownsampleBlock {
 }
 
 impl EncodecUpsampleBlock {
-    fn new(in_channels: usize, out_channels: usize, ratio: usize, num_residual: usize, device: &Device) -> Result<Self> {
+    fn new(
+        in_channels: usize,
+        out_channels: usize,
+        ratio: usize,
+        num_residual: usize,
+        device: &Device,
+    ) -> Result<Self> {
         // Upsample with transposed conv
-        let upsample = EncodecConvTranspose1d::new(in_channels, out_channels, ratio * 2, ratio, device)?;
+        let upsample =
+            EncodecConvTranspose1d::new(in_channels, out_channels, ratio * 2, ratio, device)?;
 
         let mut conv_layers = Vec::new();
         let mut residual_layers = Vec::new();
 
         // Post-upsample conv
-        conv_layers.push(EncodecConv1d::new(out_channels, out_channels, 3, 1, 1, device)?);
+        conv_layers.push(EncodecConv1d::new(
+            out_channels,
+            out_channels,
+            3,
+            1,
+            1,
+            device,
+        )?);
 
         // Residual units after upsampling
         for _ in 0..num_residual {
             residual_layers.push(EncodecResidualUnit::new(out_channels, device)?);
         }
 
-        Ok(Self { upsample, conv_layers, residual_layers })
+        Ok(Self {
+            upsample,
+            conv_layers,
+            residual_layers,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -353,10 +429,29 @@ impl EncodecResidualUnit {
 }
 
 impl EncodecConv1d {
-    fn new(in_channels: usize, out_channels: usize, kernel_size: usize, stride: usize, padding: usize, device: &Device) -> Result<Self> {
-        let weight = ops_fn::zeros(&[out_channels, in_channels, kernel_size], DataType::Float32, device)?;
+    fn new(
+        in_channels: usize,
+        out_channels: usize,
+        kernel_size: usize,
+        stride: usize,
+        padding: usize,
+        device: &Device,
+    ) -> Result<Self> {
+        let weight = ops_fn::zeros(
+            &[out_channels, in_channels, kernel_size],
+            DataType::Float32,
+            device,
+        )?;
         let bias = Some(ops_fn::zeros(&[out_channels], DataType::Float32, device)?);
-        Ok(Self { weight, bias, in_channels, out_channels, kernel_size, stride, padding })
+        Ok(Self {
+            weight,
+            bias,
+            in_channels,
+            out_channels,
+            kernel_size,
+            stride,
+            padding,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -366,7 +461,9 @@ impl EncodecConv1d {
             let bias_candle = bias.to_candle()?;
             let out_candle = out.to_candle()?;
             let bias_expanded = bias_candle.reshape(&[1, self.out_channels, 1])?;
-            Ok(Tensor::from_candle(out_candle.broadcast_add(&bias_expanded)?))
+            Ok(Tensor::from_candle(
+                out_candle.broadcast_add(&bias_expanded)?,
+            ))
         } else {
             Ok(out)
         }
@@ -374,10 +471,27 @@ impl EncodecConv1d {
 }
 
 impl EncodecConvTranspose1d {
-    fn new(in_channels: usize, out_channels: usize, kernel_size: usize, stride: usize, device: &Device) -> Result<Self> {
-        let weight = ops_fn::zeros(&[in_channels, out_channels, kernel_size], DataType::Float32, device)?;
+    fn new(
+        in_channels: usize,
+        out_channels: usize,
+        kernel_size: usize,
+        stride: usize,
+        device: &Device,
+    ) -> Result<Self> {
+        let weight = ops_fn::zeros(
+            &[in_channels, out_channels, kernel_size],
+            DataType::Float32,
+            device,
+        )?;
         let bias = Some(ops_fn::zeros(&[out_channels], DataType::Float32, device)?);
-        Ok(Self { weight, bias, in_channels, out_channels, kernel_size, stride })
+        Ok(Self {
+            weight,
+            bias,
+            in_channels,
+            out_channels,
+            kernel_size,
+            stride,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -393,7 +507,11 @@ impl EncodecConvTranspose1d {
 
         // Create output with upsampled size
         let device = input_candle.device();
-        let output = candle_core::Tensor::zeros(&[batch, self.out_channels, out_len], candle_core::DType::F32, device)?;
+        let output = candle_core::Tensor::zeros(
+            &[batch, self.out_channels, out_len],
+            candle_core::DType::F32,
+            device,
+        )?;
 
         if let Some(ref bias) = self.bias {
             let bias_candle = bias.to_candle()?;
@@ -411,7 +529,14 @@ impl EncodecLSTM {
         let weight_hh = ops_fn::zeros(&[4 * hidden_size, hidden_size], DataType::Float32, device)?;
         let bias_ih = ops_fn::zeros(&[4 * hidden_size], DataType::Float32, device)?;
         let bias_hh = ops_fn::zeros(&[4 * hidden_size], DataType::Float32, device)?;
-        Ok(Self { weight_ih, weight_hh, bias_ih, bias_hh, hidden_size, num_layers })
+        Ok(Self {
+            weight_ih,
+            weight_hh,
+            bias_ih,
+            bias_hh,
+            hidden_size,
+            num_layers,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -429,7 +554,7 @@ impl ResidualVectorQuantizer {
             codebooks.push(ops_fn::zeros(
                 &[config.codebook_size, config.codebook_dim],
                 DataType::Float32,
-                device
+                device,
             )?);
         }
 
@@ -471,7 +596,9 @@ impl ResidualVectorQuantizer {
         let (batch, channels, seq_len) = (shape[0], shape[1], shape[2]);
 
         // Reshape input: [batch, channels, seq] -> [batch * seq, channels]
-        let input_flat = input_candle.transpose(1, 2)?.reshape(&[batch * seq_len, channels])?;
+        let input_flat = input_candle
+            .transpose(1, 2)?
+            .reshape(&[batch * seq_len, channels])?;
 
         // Compute distances to codebook entries
         // distance = ||x - c||^2 = ||x||^2 - 2<x,c> + ||c||^2
@@ -491,11 +618,16 @@ impl ResidualVectorQuantizer {
         let quantized_flat = codebook_candle.index_select(&indices, 0)?;
 
         // Reshape back: [batch * seq, channels] -> [batch, channels, seq]
-        let quantized = quantized_flat.reshape(&[batch, seq_len, channels])?.transpose(1, 2)?;
+        let quantized = quantized_flat
+            .reshape(&[batch, seq_len, channels])?
+            .transpose(1, 2)?;
 
         let indices_reshaped = indices.reshape(&[batch, seq_len])?;
 
-        Ok((Tensor::from_candle(indices_reshaped), Tensor::from_candle(quantized)))
+        Ok((
+            Tensor::from_candle(indices_reshaped),
+            Tensor::from_candle(quantized),
+        ))
     }
 }
 

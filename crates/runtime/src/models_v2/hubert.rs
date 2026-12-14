@@ -2,10 +2,10 @@
 //!
 //! Similar to Wav2Vec2 but uses masked prediction with discrete targets
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(HuBERTConfig {
     vocab_size: usize = 100,
@@ -63,21 +63,38 @@ impl Model for HuBERTModelV2 {
         let device = Device::CPU;
 
         let last_conv_dim = *config.conv_dim.last().unwrap_or(&512);
-        let feature_projection = ops_fn::zeros(&[last_conv_dim, config.hidden_size], DataType::Float32, &device)?;
+        let feature_projection = ops_fn::zeros(
+            &[last_conv_dim, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let encoder_norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let lm_head = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let lm_head = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut encoder_layers = Vec::with_capacity(config.num_hidden_layers);
         for _ in 0..config.num_hidden_layers {
             encoder_layers.push(HuBERTEncoderLayer::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, feature_projection, encoder_layers, encoder_norm, lm_head })
+        Ok(Self {
+            config,
+            device,
+            feature_projection,
+            encoder_layers,
+            encoder_norm,
+            lm_head,
+        })
     }
 
     fn from_weights(config: HuBERTConfig, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("lm_head.weight") { model.lm_head = ops_fn::transpose(w)?; }
+        if let Some(w) = weights.get("lm_head.weight") {
+            model.lm_head = ops_fn::transpose(w)?;
+        }
         Ok(model)
     }
 
@@ -93,10 +110,18 @@ impl Model for HuBERTModelV2 {
                     hidden = layer.forward(&hidden)?;
                 }
 
-                hidden = ops_fn::layer_norm(&hidden, &self.encoder_norm, None, self.config.layer_norm_eps)?;
+                hidden = ops_fn::layer_norm(
+                    &hidden,
+                    &self.encoder_norm,
+                    None,
+                    self.config.layer_norm_eps,
+                )?;
                 let logits = ops_fn::matmul(&hidden, &self.lm_head)?;
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: Some(hidden) })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: Some(hidden),
+                })
             }
             _ => Err(anyhow::anyhow!("HuBERT requires audio input")),
         }
@@ -106,11 +131,20 @@ impl Model for HuBERTModelV2 {
         Err(anyhow::anyhow!("HuBERT is an encoder model"))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let p = (self.config.hidden_size * self.config.hidden_size * 4 * self.config.num_hidden_layers) * 4;
-        MemoryRequirements { gpu_memory: p, cpu_memory: p / 4, kv_cache_memory: 0, peak_memory: p * 2 }
+        let p =
+            (self.config.hidden_size * self.config.hidden_size * 4 * self.config.num_hidden_layers)
+                * 4;
+        MemoryRequirements {
+            gpu_memory: p,
+            cpu_memory: p / 4,
+            kv_cache_memory: 0,
+            peak_memory: p * 2,
+        }
     }
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
@@ -127,12 +161,36 @@ impl HuBERTEncoderLayer {
         let head_dim = config.hidden_size / config.num_attention_heads;
 
         Ok(Self {
-            self_attn_q: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            self_attn_k: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            self_attn_v: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            self_attn_o: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            fc1: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            fc2: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            self_attn_q: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_k: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_v: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_o: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            fc1: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            fc2: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             layer_norm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
             final_layer_norm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
             num_heads: config.num_attention_heads,
@@ -147,19 +205,30 @@ impl HuBERTEncoderLayer {
         let residual = hidden_states.clone();
         let hidden = ops_fn::layer_norm(hidden_states, &self.layer_norm, None, 1e-5)?;
 
-        let q = ops_fn::matmul(&hidden, &self.self_attn_q)?.to_candle()?
-            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = ops_fn::matmul(&hidden, &self.self_attn_k)?.to_candle()?
-            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = ops_fn::matmul(&hidden, &self.self_attn_v)?.to_candle()?
-            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = ops_fn::matmul(&hidden, &self.self_attn_q)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = ops_fn::matmul(&hidden, &self.self_attn_k)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = ops_fn::matmul(&hidden, &self.self_attn_v)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let scale = (self.head_dim as f32).powf(-0.5);
         let scores = (q.contiguous()?.matmul(&k.transpose(2, 3)?.contiguous()?)? * (scale as f64))?;
-        let attn = candle_nn::ops::softmax_last_dim(&scores)?.matmul(&v.contiguous()?)?
-            .transpose(1, 2)?.reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn = candle_nn::ops::softmax_last_dim(&scores)?
+            .matmul(&v.contiguous()?)?
+            .transpose(1, 2)?
+            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
 
-        let hidden = ops_fn::add(&residual, &ops_fn::matmul(&Tensor::from_candle(attn), &self.self_attn_o)?)?;
+        let hidden = ops_fn::add(
+            &residual,
+            &ops_fn::matmul(&Tensor::from_candle(attn), &self.self_attn_o)?,
+        )?;
 
         let residual = hidden.clone();
         let hidden = ops_fn::layer_norm(&hidden, &self.final_layer_norm, None, 1e-5)?;

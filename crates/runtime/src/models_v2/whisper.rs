@@ -5,10 +5,10 @@
 //! - Text decoder: transformer with causal self-attention and cross-attention
 //! - Supports Whisper-tiny, Whisper-base, Whisper-small, Whisper-medium, Whisper-large
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Whisper model configuration using the model_config macro
 model_config!(WhisperConfig {
@@ -170,9 +170,19 @@ impl Model for WhisperModelV2 {
         let decoder = WhisperDecoder::new(&config, &device)?;
 
         // Output projection (tied with decoder embed_tokens)
-        let proj_out = ops_fn::zeros(&[config.d_model, config.vocab_size], DataType::Float32, &device)?;
+        let proj_out = ops_fn::zeros(
+            &[config.d_model, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
-        Ok(Self { config, device, encoder, decoder, proj_out })
+        Ok(Self {
+            config,
+            device,
+            encoder,
+            decoder,
+            proj_out,
+        })
     }
 
     fn from_weights(config: WhisperConfig, weights: ModelWeights) -> Result<Self> {
@@ -193,7 +203,10 @@ impl Model for WhisperModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Audio { input_features, attention_mask } => {
+            ModelInputs::Audio {
+                input_features,
+                attention_mask,
+            } => {
                 // Encoder forward: process mel spectrogram
                 let encoder_outputs = self.encoder.forward(input_features)?;
 
@@ -204,14 +217,13 @@ impl Model for WhisperModelV2 {
 
                 // Create initial decoder input [batch, 1] with start token
                 let decoder_input_ids: Vec<i64> = vec![start_token; batch_size];
-                let decoder_input = Tensor::from_i64_slice(
-                    &decoder_input_ids,
-                    &[batch_size, 1],
-                    &self.device
-                )?;
+                let decoder_input =
+                    Tensor::from_i64_slice(&decoder_input_ids, &[batch_size, 1], &self.device)?;
 
                 // Decoder forward
-                let decoder_outputs = self.decoder.forward(&decoder_input, Some(&encoder_outputs))?;
+                let decoder_outputs = self
+                    .decoder
+                    .forward(&decoder_input, Some(&encoder_outputs))?;
 
                 // Project to vocabulary
                 let logits = ops_fn::matmul(&decoder_outputs, &self.proj_out)?;
@@ -221,7 +233,7 @@ impl Model for WhisperModelV2 {
                     encoder_hidden_states: Some(encoder_outputs),
                     decoder_hidden_states: Some(decoder_outputs),
                 })
-            },
+            }
             _ => Err(anyhow::anyhow!("Whisper expects Audio input")),
         }
     }
@@ -236,11 +248,15 @@ impl Model for WhisperModelV2 {
         // 2. Autoregressively decode with decoder using encoder outputs
         // 3. Sample tokens until EOS or max_length
 
-        Ok(format!("[Whisper: Use transcribe() method with audio input. Max tokens: {}]",
-            config.max_new_tokens))
+        Ok(format!(
+            "[Whisper: Use transcribe() method with audio input. Max tokens: {}]",
+            config.max_new_tokens
+        ))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
         let d_model = self.config.d_model;
@@ -258,8 +274,8 @@ impl Model for WhisperModelV2 {
         let total_params = encoder_params + decoder_params + embedding_params + conv_params;
         let param_bytes = total_params * 4; // float32
 
-        let kv_cache_bytes = (self.config.max_source_positions + self.config.max_target_positions)
-            * d_model * 2 * 4;
+        let kv_cache_bytes =
+            (self.config.max_source_positions + self.config.max_target_positions) * d_model * 2 * 4;
 
         MemoryRequirements {
             gpu_memory: param_bytes,
@@ -281,7 +297,11 @@ impl Model for WhisperModelV2 {
 impl WhisperModelV2 {
     /// Transcribe audio mel spectrogram to text
     /// mel_spectrogram shape: [batch, n_mels, n_frames]
-    pub fn transcribe(&self, mel_spectrogram: &Tensor, config: &GenerationConfig) -> Result<Vec<u32>> {
+    pub fn transcribe(
+        &self,
+        mel_spectrogram: &Tensor,
+        config: &GenerationConfig,
+    ) -> Result<Vec<u32>> {
         // 1. Encode audio
         let encoder_outputs = self.encoder.forward(mel_spectrogram)?;
 
@@ -294,14 +314,13 @@ impl WhisperModelV2 {
         for _ in 0..config.max_new_tokens {
             // Create decoder input from current tokens
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let decoder_input = Tensor::from_i64_slice(
-                &tokens_i64,
-                &[batch_size, tokens.len()],
-                &self.device
-            )?;
+            let decoder_input =
+                Tensor::from_i64_slice(&tokens_i64, &[batch_size, tokens.len()], &self.device)?;
 
             // Decoder forward pass
-            let decoder_outputs = self.decoder.forward(&decoder_input, Some(&encoder_outputs))?;
+            let decoder_outputs = self
+                .decoder
+                .forward(&decoder_input, Some(&encoder_outputs))?;
 
             // Get logits for last position
             let logits = ops_fn::matmul(&decoder_outputs, &self.proj_out)?;
@@ -354,13 +373,22 @@ impl WhisperEncoder {
         // Conv1D: [out_channels, in_channels, kernel_size]
         // conv1: 80 mel bins -> d_model, kernel=3, stride=1, padding=1
         // conv2: d_model -> d_model, kernel=3, stride=2, padding=1
-        let conv1_weight = ops_fn::zeros(&[config.d_model, config.num_mel_bins, 3], DataType::Float32, device)?;
+        let conv1_weight = ops_fn::zeros(
+            &[config.d_model, config.num_mel_bins, 3],
+            DataType::Float32,
+            device,
+        )?;
         let conv1_bias = ops_fn::zeros(&[config.d_model], DataType::Float32, device)?;
-        let conv2_weight = ops_fn::zeros(&[config.d_model, config.d_model, 3], DataType::Float32, device)?;
+        let conv2_weight = ops_fn::zeros(
+            &[config.d_model, config.d_model, 3],
+            DataType::Float32,
+            device,
+        )?;
         let conv2_bias = ops_fn::zeros(&[config.d_model], DataType::Float32, device)?;
 
         // Sinusoidal position embeddings for encoder
-        let embed_positions = create_sinusoidal_embeddings(config.max_source_positions, config.d_model, device)?;
+        let embed_positions =
+            create_sinusoidal_embeddings(config.max_source_positions, config.d_model, device)?;
 
         Ok(Self {
             conv1_weight,
@@ -399,7 +427,12 @@ impl WhisperEncoder {
         }
 
         // 5. Final layer norm
-        let result = ops_fn::layer_norm(&hidden_states, &self.layer_norm, self.layer_norm_bias.as_ref(), self.config.layer_norm_eps)?;
+        let result = ops_fn::layer_norm(
+            &hidden_states,
+            &self.layer_norm,
+            self.layer_norm_bias.as_ref(),
+            self.config.layer_norm_eps,
+        )?;
 
         Ok(result)
     }
@@ -421,12 +454,20 @@ impl WhisperEncoder {
 
         // Conv1: [batch, n_mels, n_frames] -> [batch, d_model, n_frames]
         // Unfold with kernel_size=3, stride=1, padding=1
-        let conv1_out = self.conv1d_forward(&input, &self.conv1_weight, &self.conv1_bias, 3, 1, 1)?;
+        let conv1_out =
+            self.conv1d_forward(&input, &self.conv1_weight, &self.conv1_bias, 3, 1, 1)?;
         let conv1_activated = conv1_out.gelu()?;
 
         // Conv2: [batch, d_model, n_frames] -> [batch, d_model, n_frames/2]
         // Unfold with kernel_size=3, stride=2, padding=1
-        let conv2_out = self.conv1d_forward(&conv1_activated, &self.conv2_weight, &self.conv2_bias, 3, 2, 1)?;
+        let conv2_out = self.conv1d_forward(
+            &conv1_activated,
+            &self.conv2_weight,
+            &self.conv2_bias,
+            3,
+            2,
+            1,
+        )?;
         let conv2_activated = conv2_out.gelu()?;
 
         Ok(Tensor::from_candle(conv2_activated))
@@ -564,10 +605,18 @@ impl WhisperDecoder {
         }
 
         // Token embeddings
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.d_model], DataType::Float32, device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.d_model],
+            DataType::Float32,
+            device,
+        )?;
 
         // Learned position embeddings for decoder
-        let embed_positions = ops_fn::zeros(&[config.max_target_positions, config.d_model], DataType::Float32, device)?;
+        let embed_positions = ops_fn::zeros(
+            &[config.max_target_positions, config.d_model],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             embed_tokens,
@@ -579,7 +628,11 @@ impl WhisperDecoder {
         })
     }
 
-    fn forward(&self, input_ids: &Tensor, encoder_hidden_states: Option<&Tensor>) -> Result<Tensor> {
+    fn forward(
+        &self,
+        input_ids: &Tensor,
+        encoder_hidden_states: Option<&Tensor>,
+    ) -> Result<Tensor> {
         // 1. Token embedding lookup
         let mut hidden_states = ops_fn::embedding(input_ids, &self.embed_tokens)?;
 
@@ -594,7 +647,12 @@ impl WhisperDecoder {
         }
 
         // 4. Final layer norm
-        let result = ops_fn::layer_norm(&hidden_states, &self.layer_norm, self.layer_norm_bias.as_ref(), self.config.layer_norm_eps)?;
+        let result = ops_fn::layer_norm(
+            &hidden_states,
+            &self.layer_norm,
+            self.layer_norm_bias.as_ref(),
+            self.config.layer_norm_eps,
+        )?;
 
         Ok(result)
     }
@@ -660,9 +718,17 @@ impl WhisperEncoderLayer {
             )?,
             self_attn_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             self_attn_layer_norm_bias: None,
-            fc1: ops_fn::zeros(&[config.d_model, config.encoder_ffn_dim], DataType::Float32, device)?,
+            fc1: ops_fn::zeros(
+                &[config.d_model, config.encoder_ffn_dim],
+                DataType::Float32,
+                device,
+            )?,
             fc1_bias: ops_fn::zeros(&[config.encoder_ffn_dim], DataType::Float32, device)?,
-            fc2: ops_fn::zeros(&[config.encoder_ffn_dim, config.d_model], DataType::Float32, device)?,
+            fc2: ops_fn::zeros(
+                &[config.encoder_ffn_dim, config.d_model],
+                DataType::Float32,
+                device,
+            )?,
             fc2_bias: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             final_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             final_layer_norm_bias: None,
@@ -678,7 +744,7 @@ impl WhisperEncoderLayer {
             hidden_states,
             &self.self_attn_layer_norm,
             self.self_attn_layer_norm_bias.as_ref(),
-            self.config.layer_norm_eps
+            self.config.layer_norm_eps,
         )?;
         let hidden_states = self.self_attn.forward(&hidden_states, None, is_causal)?;
         let hidden_states = ops_fn::add(&residual, &hidden_states)?;
@@ -689,7 +755,7 @@ impl WhisperEncoderLayer {
             &hidden_states,
             &self.final_layer_norm,
             self.final_layer_norm_bias.as_ref(),
-            self.config.layer_norm_eps
+            self.config.layer_norm_eps,
         )?;
 
         // FFN: fc1 -> activation -> fc2
@@ -738,7 +804,8 @@ impl WhisperEncoderLayer {
         }
 
         // Load attention weights
-        self.self_attn.load_weights(weights, &format!("{}.self_attn", prefix))?;
+        self.self_attn
+            .load_weights(weights, &format!("{}.self_attn", prefix))?;
 
         Ok(())
     }
@@ -786,9 +853,17 @@ impl WhisperDecoderLayer {
             )?,
             encoder_attn_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             encoder_attn_layer_norm_bias: None,
-            fc1: ops_fn::zeros(&[config.d_model, config.decoder_ffn_dim], DataType::Float32, device)?,
+            fc1: ops_fn::zeros(
+                &[config.d_model, config.decoder_ffn_dim],
+                DataType::Float32,
+                device,
+            )?,
             fc1_bias: ops_fn::zeros(&[config.decoder_ffn_dim], DataType::Float32, device)?,
-            fc2: ops_fn::zeros(&[config.decoder_ffn_dim, config.d_model], DataType::Float32, device)?,
+            fc2: ops_fn::zeros(
+                &[config.decoder_ffn_dim, config.d_model],
+                DataType::Float32,
+                device,
+            )?,
             fc2_bias: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             final_layer_norm: ops_fn::zeros(&[config.d_model], DataType::Float32, device)?,
             final_layer_norm_bias: None,
@@ -796,14 +871,18 @@ impl WhisperDecoderLayer {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, encoder_hidden_states: Option<&Tensor>) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        encoder_hidden_states: Option<&Tensor>,
+    ) -> Result<Tensor> {
         // 1. Causal self-attention with residual
         let residual = hidden_states.clone();
         let hidden_states = ops_fn::layer_norm(
             hidden_states,
             &self.self_attn_layer_norm,
             self.self_attn_layer_norm_bias.as_ref(),
-            self.config.layer_norm_eps
+            self.config.layer_norm_eps,
         )?;
         let hidden_states = self.self_attn.forward(&hidden_states, None, true)?; // causal=true
         let hidden_states = ops_fn::add(&residual, &hidden_states)?;
@@ -815,9 +894,11 @@ impl WhisperDecoderLayer {
                 &hidden_states,
                 &self.encoder_attn_layer_norm,
                 self.encoder_attn_layer_norm_bias.as_ref(),
-                self.config.layer_norm_eps
+                self.config.layer_norm_eps,
             )?;
-            let attn_out = self.encoder_attn.forward(&normed, Some(encoder_states), false)?;
+            let attn_out = self
+                .encoder_attn
+                .forward(&normed, Some(encoder_states), false)?;
             ops_fn::add(&residual, &attn_out)?
         } else {
             hidden_states
@@ -829,7 +910,7 @@ impl WhisperDecoderLayer {
             &hidden_states,
             &self.final_layer_norm,
             self.final_layer_norm_bias.as_ref(),
-            self.config.layer_norm_eps
+            self.config.layer_norm_eps,
         )?;
 
         let hidden_states = ops_fn::matmul(&hidden_states, &self.fc1)?;
@@ -883,8 +964,10 @@ impl WhisperDecoderLayer {
         }
 
         // Load attention weights
-        self.self_attn.load_weights(weights, &format!("{}.self_attn", prefix))?;
-        self.encoder_attn.load_weights(weights, &format!("{}.encoder_attn", prefix))?;
+        self.self_attn
+            .load_weights(weights, &format!("{}.self_attn", prefix))?;
+        self.encoder_attn
+            .load_weights(weights, &format!("{}.encoder_attn", prefix))?;
 
         Ok(())
     }
@@ -913,7 +996,13 @@ impl WhisperDecoderLayer {
 }
 
 impl WhisperAttention {
-    fn new(d_model: usize, num_heads: usize, head_dim: usize, device: &Device, is_causal: bool) -> Result<Self> {
+    fn new(
+        d_model: usize,
+        num_heads: usize,
+        head_dim: usize,
+        device: &Device,
+        is_causal: bool,
+    ) -> Result<Self> {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         Ok(Self {
@@ -932,7 +1021,12 @@ impl WhisperAttention {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, encoder_hidden_states: Option<&Tensor>, is_causal: bool) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        encoder_hidden_states: Option<&Tensor>,
+        is_causal: bool,
+    ) -> Result<Tensor> {
         let shape = hidden_states.shape();
         let (batch_size, seq_len, _) = if shape.len() == 3 {
             (shape[0], shape[1], shape[2])
@@ -1020,9 +1114,11 @@ impl WhisperAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, d_model]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -1068,13 +1164,21 @@ impl WhisperAttention {
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.k_proj = self.k_proj.to_device(device)?;
-        if let Some(ref mut b) = self.k_proj_bias { *b = b.to_device(device)?; }
+        if let Some(ref mut b) = self.k_proj_bias {
+            *b = b.to_device(device)?;
+        }
         self.v_proj = self.v_proj.to_device(device)?;
-        if let Some(ref mut b) = self.v_proj_bias { *b = b.to_device(device)?; }
+        if let Some(ref mut b) = self.v_proj_bias {
+            *b = b.to_device(device)?;
+        }
         self.q_proj = self.q_proj.to_device(device)?;
-        if let Some(ref mut b) = self.q_proj_bias { *b = b.to_device(device)?; }
+        if let Some(ref mut b) = self.q_proj_bias {
+            *b = b.to_device(device)?;
+        }
         self.out_proj = self.out_proj.to_device(device)?;
-        if let Some(ref mut b) = self.out_proj_bias { *b = b.to_device(device)?; }
+        if let Some(ref mut b) = self.out_proj_bias {
+            *b = b.to_device(device)?;
+        }
         Ok(())
     }
 }
@@ -1088,11 +1192,7 @@ fn create_sinusoidal_embeddings(max_len: usize, d_model: usize, device: &Device)
     for pos in 0..max_len {
         for i in 0..d_model {
             let angle = (pos as f32) / 10000_f32.powf((2 * (i / 2)) as f32 / d_model as f32);
-            let value = if i % 2 == 0 {
-                angle.sin()
-            } else {
-                angle.cos()
-            };
+            let value = if i % 2 == 0 { angle.sin() } else { angle.cos() };
             embeddings.push(value);
         }
     }
@@ -1221,7 +1321,11 @@ mod tests {
         let outputs = model.forward(&inputs).unwrap();
 
         match outputs {
-            ModelOutputs::Sequence { logits, encoder_hidden_states, decoder_hidden_states } => {
+            ModelOutputs::Sequence {
+                logits,
+                encoder_hidden_states,
+                decoder_hidden_states,
+            } => {
                 assert_eq!(logits.shape()[0], 1); // batch
                 assert_eq!(logits.shape()[1], 1); // seq (just start token)
                 assert_eq!(logits.shape()[2], 100); // vocab

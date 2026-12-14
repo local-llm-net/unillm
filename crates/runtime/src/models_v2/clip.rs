@@ -10,10 +10,10 @@
 //! - Outputs similarity scores between text and image embeddings
 //! - Uses contrastive learning (logit_scale parameter)
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 // Note: CLIP uses different hidden sizes for text and vision, but model_config! macro
 // requires hidden_size and num_hidden_layers. We use transformer_width as hidden_size
@@ -21,8 +21,8 @@ use serde::{Serialize, Deserialize};
 model_config!(CLIPConfig {
     // Text config - these are used by ModelConfig trait
     vocab_size: usize = 49408,
-    hidden_size: usize = 512,           // Same as transformer_width
-    num_hidden_layers: usize = 12,      // Same as transformer_layers
+    hidden_size: usize = 512,      // Same as transformer_width
+    num_hidden_layers: usize = 12, // Same as transformer_layers
     context_length: usize = 77,
     transformer_width: usize = 512,
     transformer_heads: usize = 8,
@@ -36,7 +36,7 @@ model_config!(CLIPConfig {
     vision_patch_size: usize = 32,
 
     // Shared config
-    embed_dim: usize = 512,             // Projection dimension
+    embed_dim: usize = 512, // Projection dimension
     projection_dim: usize = 512,
 
     // Additional config
@@ -56,7 +56,7 @@ impl CLIPConfig {
             transformer_width: gguf.hidden_size,
             transformer_layers: gguf.num_hidden_layers,
             transformer_heads: gguf.num_attention_heads,
-            vision_width: gguf.hidden_size,  // Approximate
+            vision_width: gguf.hidden_size, // Approximate
             vision_layers: gguf.num_hidden_layers,
             vision_heads: gguf.num_attention_heads,
             ..Default::default()
@@ -125,8 +125,8 @@ pub struct CLIPTextEmbeddings {
 
 /// Vision embeddings: patch + class + position
 pub struct CLIPVisionEmbeddings {
-    patch_embedding: Tensor,      // Conv2D as linear projection
-    class_embedding: Tensor,      // [CLS] token
+    patch_embedding: Tensor, // Conv2D as linear projection
+    class_embedding: Tensor, // [CLS] token
     position_embedding: Tensor,
     config: CLIPConfig,
 }
@@ -187,12 +187,12 @@ impl Model for CLIPModelV2 {
         let text_projection = ops_fn::zeros(
             &[config.transformer_width, config.projection_dim],
             DataType::Float32,
-            &device
+            &device,
         )?;
         let visual_projection = ops_fn::zeros(
             &[config.vision_width, config.projection_dim],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
         // Learned temperature parameter (logit_scale = log(1/0.07) initially)
@@ -239,13 +239,18 @@ impl Model for CLIPModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Multimodal { input_ids, pixel_values, .. } => {
+            ModelInputs::Multimodal {
+                input_ids,
+                pixel_values,
+                ..
+            } => {
                 // Encode text
                 let text_features = self.encode_text_internal(input_ids)?;
 
                 // Encode vision
-                let pixel_values = pixel_values.as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("CLIP multimodal forward requires pixel_values"))?;
+                let pixel_values = pixel_values.as_ref().ok_or_else(|| {
+                    anyhow::anyhow!("CLIP multimodal forward requires pixel_values")
+                })?;
                 let image_features = self.encode_image_internal(pixel_values)?;
 
                 // Compute similarity with learned temperature
@@ -266,7 +271,7 @@ impl Model for CLIPModelV2 {
                     text_embeds: text_features,
                     image_embeds: image_features,
                 })
-            },
+            }
             ModelInputs::Text { input_ids, .. } => {
                 // Text-only encoding
                 let text_features = self.encode_text_internal(input_ids)?;
@@ -275,7 +280,7 @@ impl Model for CLIPModelV2 {
                     embeddings: text_features.clone(),
                     pooled: Some(text_features),
                 })
-            },
+            }
             ModelInputs::Image { pixel_values, .. } => {
                 // Image-only encoding
                 let image_features = self.encode_image_internal(pixel_values)?;
@@ -284,8 +289,10 @@ impl Model for CLIPModelV2 {
                     embeddings: image_features.clone(),
                     pooled: Some(image_features),
                 })
-            },
-            _ => Err(anyhow::anyhow!("CLIP expects text, image, or multimodal input")),
+            }
+            _ => Err(anyhow::anyhow!(
+                "CLIP expects text, image, or multimodal input"
+            )),
         }
     }
 
@@ -304,37 +311,43 @@ impl Model for CLIPModelV2 {
 
     fn memory_requirements(&self) -> MemoryRequirements {
         // Text model parameters
-        let text_embedding_params = self.config.vocab_size * self.config.transformer_width +
-                                   self.config.context_length * self.config.transformer_width;
-        let text_layer_params = self.config.transformer_layers * (
-            4 * self.config.transformer_width * self.config.transformer_width + // attention
-            2 * self.config.transformer_width * (self.config.transformer_width * 4) // MLP
-        );
+        let text_embedding_params = self.config.vocab_size * self.config.transformer_width
+            + self.config.context_length * self.config.transformer_width;
+        let text_layer_params = self.config.transformer_layers
+            * (
+                4 * self.config.transformer_width * self.config.transformer_width + // attention
+            2 * self.config.transformer_width * (self.config.transformer_width * 4)
+                // MLP
+            );
 
         // Vision model parameters
         let num_patches = self.config.num_patches();
         let vision_embedding_params = 3 * self.config.vision_patch_size * self.config.vision_patch_size * self.config.vision_width +
                                      self.config.vision_width + // class embedding
                                      (num_patches + 1) * self.config.vision_width; // position embedding
-        let vision_layer_params = self.config.vision_layers * (
-            4 * self.config.vision_width * self.config.vision_width + // attention
-            2 * self.config.vision_width * (self.config.vision_width * 4) // MLP
-        );
+        let vision_layer_params = self.config.vision_layers
+            * (
+                4 * self.config.vision_width * self.config.vision_width + // attention
+            2 * self.config.vision_width * (self.config.vision_width * 4)
+                // MLP
+            );
 
         // Projections
-        let projection_params = self.config.transformer_width * self.config.projection_dim +
-                               self.config.vision_width * self.config.projection_dim;
+        let projection_params = self.config.transformer_width * self.config.projection_dim
+            + self.config.vision_width * self.config.projection_dim;
 
-        let total_params = text_embedding_params + text_layer_params +
-                          vision_embedding_params + vision_layer_params +
-                          projection_params;
+        let total_params = text_embedding_params
+            + text_layer_params
+            + vision_embedding_params
+            + vision_layer_params
+            + projection_params;
 
         let param_bytes = total_params * 4; // float32
 
         MemoryRequirements {
             gpu_memory: param_bytes,
             cpu_memory: param_bytes / 4,
-            kv_cache_memory: 0, // CLIP doesn't use KV cache
+            kv_cache_memory: 0,           // CLIP doesn't use KV cache
             peak_memory: param_bytes * 2, // Forward pass activations
         }
     }
@@ -362,7 +375,11 @@ impl CLIPModelV2 {
     }
 
     /// Compute similarity between text and image embeddings
-    pub fn compute_similarity(&self, text_features: &Tensor, image_features: &Tensor) -> Result<Tensor> {
+    pub fn compute_similarity(
+        &self,
+        text_features: &Tensor,
+        image_features: &Tensor,
+    ) -> Result<Tensor> {
         let logit_scale = ops_fn::exp(&self.logit_scale)?;
         let logit_scale_val = logit_scale.to_candle()?.to_vec1::<f32>()?[0];
 
@@ -434,7 +451,11 @@ impl CLIPTextTransformer {
         Ok(Self {
             embeddings: CLIPTextEmbeddings::new(config, device)?,
             encoder: CLIPEncoder::new_text(config, device)?,
-            final_layer_norm: ops_fn::zeros(&[config.transformer_width], DataType::Float32, device)?,
+            final_layer_norm: ops_fn::zeros(
+                &[config.transformer_width],
+                DataType::Float32,
+                device,
+            )?,
             final_layer_norm_bias: None,
             config: config.clone(),
             is_causal: true,
@@ -449,7 +470,12 @@ impl CLIPTextTransformer {
         let hidden_states = self.encoder.forward(&hidden_states, self.is_causal)?;
 
         // Final layer norm
-        ops_fn::layer_norm(&hidden_states, &self.final_layer_norm, self.final_layer_norm_bias.as_ref(), self.config.layer_norm_eps)
+        ops_fn::layer_norm(
+            &hidden_states,
+            &self.final_layer_norm,
+            self.final_layer_norm_bias.as_ref(),
+            self.config.layer_norm_eps,
+        )
     }
 
     fn load_weights(&mut self, weights: &ModelWeights) -> Result<()> {
@@ -502,7 +528,7 @@ impl CLIPVisionTransformer {
             &hidden_states,
             &self.pre_layernorm,
             self.pre_layernorm_bias.as_ref(),
-            self.config.layer_norm_eps
+            self.config.layer_norm_eps,
         )?;
 
         // Apply transformer layers with bidirectional attention
@@ -518,7 +544,7 @@ impl CLIPVisionTransformer {
             &cls_hidden,
             &self.post_layernorm,
             self.post_layernorm_bias.as_ref(),
-            self.config.layer_norm_eps
+            self.config.layer_norm_eps,
         )
     }
 
@@ -571,12 +597,12 @@ impl CLIPTextEmbeddings {
             token_embedding: ops_fn::zeros(
                 &[config.vocab_size, config.transformer_width],
                 DataType::Float32,
-                device
+                device,
             )?,
             position_embedding: ops_fn::zeros(
                 &[config.context_length, config.transformer_width],
                 DataType::Float32,
-                device
+                device,
             )?,
             config: config.clone(),
         })
@@ -588,7 +614,11 @@ impl CLIPTextEmbeddings {
 
         // Position embeddings (learned, not sinusoidal)
         let input_shape = input_ids.shape();
-        let seq_len = if input_shape.len() >= 2 { input_shape[1] } else { input_shape[0] };
+        let seq_len = if input_shape.len() >= 2 {
+            input_shape[1]
+        } else {
+            input_shape[0]
+        };
 
         // Slice position embeddings to match sequence length
         let pos_candle = self.position_embedding.to_candle()?;
@@ -625,19 +655,20 @@ impl CLIPVisionEmbeddings {
             // Input: [batch, 3, H, W] -> [batch, num_patches, vision_width]
             // Implemented as conv2d with kernel_size=patch_size, stride=patch_size
             patch_embedding: ops_fn::zeros(
-                &[config.vision_width, 3, config.vision_patch_size, config.vision_patch_size],
+                &[
+                    config.vision_width,
+                    3,
+                    config.vision_patch_size,
+                    config.vision_patch_size,
+                ],
                 DataType::Float32,
-                device
+                device,
             )?,
-            class_embedding: ops_fn::zeros(
-                &[config.vision_width],
-                DataType::Float32,
-                device
-            )?,
+            class_embedding: ops_fn::zeros(&[config.vision_width], DataType::Float32, device)?,
             position_embedding: ops_fn::zeros(
                 &[num_positions, config.vision_width],
                 DataType::Float32,
-                device
+                device,
             )?,
             config: config.clone(),
         })
@@ -657,10 +688,10 @@ impl CLIPVisionEmbeddings {
         // Conv2d with stride = kernel_size = patch_size
         let patch_embeds = pixel_candle.conv2d(
             &patch_candle,
-            self.config.vision_patch_size,  // padding
-            self.config.vision_patch_size,  // stride
-            1,  // dilation
-            1,  // groups
+            self.config.vision_patch_size, // padding
+            self.config.vision_patch_size, // stride
+            1,                             // dilation
+            1,                             // groups
         )?;
 
         // Reshape: [batch, vision_width, H/patch, W/patch] -> [batch, num_patches, vision_width]
@@ -724,7 +755,10 @@ impl CLIPEncoder {
                 device,
             )?);
         }
-        Ok(Self { layers, is_causal: true })
+        Ok(Self {
+            layers,
+            is_causal: true,
+        })
     }
 
     fn new_vision(config: &CLIPConfig, device: &Device) -> Result<Self> {
@@ -737,7 +771,10 @@ impl CLIPEncoder {
                 device,
             )?);
         }
-        Ok(Self { layers, is_causal: false })
+        Ok(Self {
+            layers,
+            is_causal: false,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor, is_causal: bool) -> Result<Tensor> {
@@ -764,7 +801,12 @@ impl CLIPEncoder {
 }
 
 impl CLIPEncoderLayer {
-    fn new(hidden_size: usize, num_heads: usize, layer_norm_eps: f32, device: &Device) -> Result<Self> {
+    fn new(
+        hidden_size: usize,
+        num_heads: usize,
+        layer_norm_eps: f32,
+        device: &Device,
+    ) -> Result<Self> {
         let intermediate_size = hidden_size * 4;
 
         Ok(Self {
@@ -781,12 +823,22 @@ impl CLIPEncoderLayer {
     fn forward(&self, hidden_states: &Tensor, is_causal: bool) -> Result<Tensor> {
         // Pre-norm architecture
         let residual = hidden_states.clone();
-        let hidden_states = ops_fn::layer_norm(hidden_states, &self.layer_norm1, self.layer_norm1_bias.as_ref(), 1e-5)?;
+        let hidden_states = ops_fn::layer_norm(
+            hidden_states,
+            &self.layer_norm1,
+            self.layer_norm1_bias.as_ref(),
+            1e-5,
+        )?;
         let hidden_states = self.self_attn.forward(&hidden_states, is_causal)?;
         let hidden_states = ops_fn::add(&residual, &hidden_states)?;
 
         let residual = hidden_states.clone();
-        let hidden_states = ops_fn::layer_norm(&hidden_states, &self.layer_norm2, self.layer_norm2_bias.as_ref(), 1e-5)?;
+        let hidden_states = ops_fn::layer_norm(
+            &hidden_states,
+            &self.layer_norm2,
+            self.layer_norm2_bias.as_ref(),
+            1e-5,
+        )?;
         let hidden_states = self.mlp.forward(&hidden_states)?;
         ops_fn::add(&residual, &hidden_states)
     }
@@ -804,7 +856,8 @@ impl CLIPEncoderLayer {
         if let Some(w) = weights.get(&format!("{}.layer_norm2.bias", prefix)) {
             self.layer_norm2_bias = Some(w.clone());
         }
-        self.self_attn.load_weights(weights, &format!("{}.self_attn", prefix))?;
+        self.self_attn
+            .load_weights(weights, &format!("{}.self_attn", prefix))?;
         self.mlp.load_weights(weights, &format!("{}.mlp", prefix))?;
         Ok(())
     }
@@ -917,7 +970,8 @@ impl CLIPAttention {
                     }
                 }
             }
-            let causal_mask = candle_core::Tensor::from_vec(mask_data, &[1, 1, seq_len, seq_len], device)?;
+            let causal_mask =
+                candle_core::Tensor::from_vec(mask_data, &[1, 1, seq_len, seq_len], device)?;
             scaled_scores.broadcast_add(&causal_mask)?
         } else {
             scaled_scores
@@ -931,9 +985,11 @@ impl CLIPAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, hidden]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -982,10 +1038,18 @@ impl CLIPAttention {
         self.k_proj = self.k_proj.to_device(device)?;
         self.v_proj = self.v_proj.to_device(device)?;
         self.out_proj = self.out_proj.to_device(device)?;
-        if let Some(ref mut b) = self.q_bias { *b = b.to_device(device)?; }
-        if let Some(ref mut b) = self.k_bias { *b = b.to_device(device)?; }
-        if let Some(ref mut b) = self.v_bias { *b = b.to_device(device)?; }
-        if let Some(ref mut b) = self.out_bias { *b = b.to_device(device)?; }
+        if let Some(ref mut b) = self.q_bias {
+            *b = b.to_device(device)?;
+        }
+        if let Some(ref mut b) = self.k_bias {
+            *b = b.to_device(device)?;
+        }
+        if let Some(ref mut b) = self.v_bias {
+            *b = b.to_device(device)?;
+        }
+        if let Some(ref mut b) = self.out_bias {
+            *b = b.to_device(device)?;
+        }
         Ok(())
     }
 }
@@ -1056,8 +1120,12 @@ impl CLIPMLP {
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.fc1 = self.fc1.to_device(device)?;
         self.fc2 = self.fc2.to_device(device)?;
-        if let Some(ref mut b) = self.fc1_bias { *b = b.to_device(device)?; }
-        if let Some(ref mut b) = self.fc2_bias { *b = b.to_device(device)?; }
+        if let Some(ref mut b) = self.fc1_bias {
+            *b = b.to_device(device)?;
+        }
+        if let Some(ref mut b) = self.fc2_bias {
+            *b = b.to_device(device)?;
+        }
         Ok(())
     }
 }
@@ -1147,6 +1215,9 @@ mod tests {
 
         let result = model.generate("test", &gen_config);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("contrastive model"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("contrastive model"));
     }
 }

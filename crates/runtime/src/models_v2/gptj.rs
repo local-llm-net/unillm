@@ -6,10 +6,10 @@
 //! - No bias in attention projections
 //! - Uses unified Tensor type from tensor_core
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// GPT-J model configuration
 model_config!(GPTJConfig {
@@ -86,12 +86,20 @@ impl Model for GPTJModelV2 {
     fn new(config: GPTJConfig) -> Result<Self> {
         let device = Device::CPU;
 
-        let wte = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let wte = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let ln_f = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
         let lm_head = if config.tie_word_embeddings {
             wte.clone()
         } else {
-            ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?
+            ops_fn::zeros(
+                &[config.hidden_size, config.vocab_size],
+                DataType::Float32,
+                &device,
+            )?
         };
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
@@ -99,7 +107,14 @@ impl Model for GPTJModelV2 {
             layers.push(GPTJLayer::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, wte, layers, ln_f, lm_head })
+        Ok(Self {
+            config,
+            device,
+            wte,
+            layers,
+            ln_f,
+            lm_head,
+        })
     }
 
     fn from_weights(config: GPTJConfig, weights: ModelWeights) -> Result<Self> {
@@ -133,7 +148,12 @@ impl Model for GPTJModelV2 {
                     hidden_states = layer.forward(&hidden_states, self.config.rope_theta)?;
                 }
 
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.ln_f, None, self.config.layer_norm_eps)?;
+                hidden_states = ops_fn::layer_norm(
+                    &hidden_states,
+                    &self.ln_f,
+                    None,
+                    self.config.layer_norm_eps,
+                )?;
 
                 let logits = if self.config.tie_word_embeddings {
                     // Flatten to 2D for matmul, then reshape back
@@ -144,13 +164,17 @@ impl Model for GPTJModelV2 {
                     let hidden_size = hidden_candle.dims()[2];
                     let flat = hidden_candle.reshape(&[batch * seq, hidden_size])?;
                     let logits_flat = flat.matmul(&wte_candle.t()?)?;
-                    let logits_candle = logits_flat.reshape(&[batch, seq, self.config.vocab_size])?;
+                    let logits_candle =
+                        logits_flat.reshape(&[batch, seq, self.config.vocab_size])?;
                     Tensor::from_candle(logits_candle)
                 } else {
                     ops_fn::matmul(&hidden_states, &self.lm_head)?
                 };
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("GPT-J model only supports text inputs")),
         }
@@ -165,7 +189,8 @@ impl Model for GPTJModelV2 {
 
         for _ in 0..config.max_new_tokens {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
             let inputs = ModelInputs::text(input_tensor);
             let outputs = self.forward(&inputs)?;
 
@@ -176,43 +201,67 @@ impl Model for GPTJModelV2 {
 
             let logits_candle = logits.to_candle()?;
             let shape = logits_candle.dims();
-            let last_logits = logits_candle.narrow(1, shape[1] - 1, 1)?.squeeze(1)?.squeeze(0)?;
+            let last_logits = logits_candle
+                .narrow(1, shape[1] - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?;
             let logits_vec: Vec<f32> = last_logits.to_vec1()?;
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_val).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_val).exp() / exp_sum)
+                    .collect();
                 let mut rng = rand::thread_rng();
                 let r: f32 = rng.gen();
                 let mut cum = 0.0;
                 let mut sampled = 0u32;
                 for (i, &p) in probs.iter().enumerate() {
                     cum += p;
-                    if r <= cum { sampled = i as u32; break; }
+                    if r <= cum {
+                        sampled = i as u32;
+                        break;
+                    }
                 }
                 sampled
             } else {
-                logits_vec.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i as u32).unwrap_or(0)
+                logits_vec
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(0)
             };
 
-            if next_token == config.eos_token_id { break; }
+            if next_token == config.eos_token_id {
+                break;
+            }
             tokens.push(next_token);
         }
 
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = self.config.vocab_size * self.config.hidden_size +
-                        self.config.num_hidden_layers * (4 * self.config.hidden_size.pow(2) + 2 * self.config.hidden_size * self.config.intermediate_size);
+        let param_size = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (4 * self.config.hidden_size.pow(2)
+                    + 2 * self.config.hidden_size * self.config.intermediate_size);
         MemoryRequirements {
             gpu_memory: param_size * 4,
             cpu_memory: param_size,
-            kv_cache_memory: 2 * self.config.num_hidden_layers * self.config.max_position_embeddings * self.config.hidden_size * 4,
+            kv_cache_memory: 2
+                * self.config.num_hidden_layers
+                * self.config.max_position_embeddings
+                * self.config.hidden_size
+                * 4,
             peak_memory: param_size * 5,
         }
     }
@@ -221,7 +270,9 @@ impl Model for GPTJModelV2 {
         self.wte = self.wte.to_device(device)?;
         self.ln_f = self.ln_f.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
-        for layer in &mut self.layers { layer.to_device(device)?; }
+        for layer in &mut self.layers {
+            layer.to_device(device)?;
+        }
         self.device = device.clone();
         Ok(())
     }
@@ -249,13 +300,27 @@ impl GPTJLayer {
 
     fn load_weights(&mut self, weights: &ModelWeights, idx: usize) -> Result<()> {
         let p = format!("transformer.h.{}", idx);
-        if let Some(w) = weights.get(&format!("{}.attn.q_proj.weight", p)) { self.attn.q_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.attn.k_proj.weight", p)) { self.attn.k_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.attn.v_proj.weight", p)) { self.attn.v_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.attn.out_proj.weight", p)) { self.attn.o_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.mlp.fc_in.weight", p)) { self.mlp.fc_in = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.mlp.fc_out.weight", p)) { self.mlp.fc_out = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.ln_1.weight", p)) { self.ln_1 = w.clone(); }
+        if let Some(w) = weights.get(&format!("{}.attn.q_proj.weight", p)) {
+            self.attn.q_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.attn.k_proj.weight", p)) {
+            self.attn.k_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.attn.v_proj.weight", p)) {
+            self.attn.v_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.attn.out_proj.weight", p)) {
+            self.attn.o_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.mlp.fc_in.weight", p)) {
+            self.mlp.fc_in = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.mlp.fc_out.weight", p)) {
+            self.mlp.fc_out = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.ln_1.weight", p)) {
+            self.ln_1 = w.clone();
+        }
         Ok(())
     }
 
@@ -284,7 +349,9 @@ fn apply_partial_rope(
 
     let mut angles = Vec::with_capacity(seq_len * half_rotary);
     for pos in &positions {
-        for freq in &inv_freq { angles.push(pos * freq); }
+        for freq in &inv_freq {
+            angles.push(pos * freq);
+        }
     }
 
     let angles_t = candle_core::Tensor::from_vec(angles, &[seq_len, half_rotary], device)?;
@@ -320,10 +387,26 @@ impl GPTJAttention {
     fn new(config: &GPTJConfig, device: &Device) -> Result<Self> {
         let head_dim = config.hidden_size / config.num_attention_heads;
         Ok(Self {
-            q_proj: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            k_proj: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            v_proj: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            o_proj: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
+            q_proj: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            k_proj: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            v_proj: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            o_proj: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             head_dim,
             rotary_dim: config.rotary_dim,
@@ -335,9 +418,18 @@ impl GPTJAttention {
         let shape = hidden_states.shape();
         let (batch, seq_len, _) = (shape[0], shape[1], shape[2]);
 
-        let q = ops_fn::matmul(hidden_states, &self.q_proj)?.to_candle()?.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = ops_fn::matmul(hidden_states, &self.k_proj)?.to_candle()?.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = ops_fn::matmul(hidden_states, &self.v_proj)?.to_candle()?.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = ops_fn::matmul(hidden_states, &self.q_proj)?
+            .to_candle()?
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = ops_fn::matmul(hidden_states, &self.k_proj)?
+            .to_candle()?
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = ops_fn::matmul(hidden_states, &self.v_proj)?
+            .to_candle()?
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let (q, k) = apply_partial_rope(&q, &k, seq_len, self.rotary_dim, rope_theta)?;
 
@@ -347,13 +439,19 @@ impl GPTJAttention {
         let device = scores.device();
         let mask = {
             let mut m = vec![0.0f32; seq_len * seq_len];
-            for i in 0..seq_len { for j in (i+1)..seq_len { m[i*seq_len+j] = f32::NEG_INFINITY; } }
+            for i in 0..seq_len {
+                for j in (i + 1)..seq_len {
+                    m[i * seq_len + j] = f32::NEG_INFINITY;
+                }
+            }
             candle_core::Tensor::from_vec(m, &[1, 1, seq_len, seq_len], device)?
         };
         let masked = scores.broadcast_add(&mask)?;
         let v = v.contiguous()?;
         let attn = candle_nn::ops::softmax_last_dim(&masked)?.matmul(&v)?;
-        let out = attn.transpose(1, 2)?.reshape(&[batch, seq_len, self.num_heads * self.head_dim])?;
+        let out =
+            attn.transpose(1, 2)?
+                .reshape(&[batch, seq_len, self.num_heads * self.head_dim])?;
         ops_fn::matmul(&Tensor::from_candle(out), &self.o_proj)
     }
 
@@ -369,8 +467,16 @@ impl GPTJAttention {
 impl GPTJMLP {
     fn new(config: &GPTJConfig, device: &Device) -> Result<Self> {
         Ok(Self {
-            fc_in: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            fc_out: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            fc_in: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            fc_out: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
 
@@ -394,9 +500,14 @@ mod tests {
     #[test]
     fn test_gptj_creation() {
         let config = GPTJConfig {
-            vocab_size: 1000, hidden_size: 128, intermediate_size: 512,
-            num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 4,
-            rotary_dim: 32, ..Default::default()
+            vocab_size: 1000,
+            hidden_size: 128,
+            intermediate_size: 512,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            rotary_dim: 32,
+            ..Default::default()
         };
         let model = GPTJModelV2::new(config).unwrap();
         assert_eq!(model.config().vocab_size(), 1000);
@@ -405,12 +516,18 @@ mod tests {
     #[test]
     fn test_gptj_forward() {
         let config = GPTJConfig {
-            vocab_size: 100, hidden_size: 64, intermediate_size: 256,
-            num_hidden_layers: 1, num_attention_heads: 4, num_key_value_heads: 4,
-            rotary_dim: 16, ..Default::default()
+            vocab_size: 100,
+            hidden_size: 64,
+            intermediate_size: 256,
+            num_hidden_layers: 1,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            rotary_dim: 16,
+            ..Default::default()
         };
         let model = GPTJModelV2::new(config).unwrap();
-        let inputs = ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
+        let inputs =
+            ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
         let outputs = model.forward(&inputs).unwrap();
         match outputs {
             ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]),

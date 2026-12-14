@@ -7,10 +7,10 @@
 //!
 //! Supports: Phi-3-Vision-128k-Instruct
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(Phi3VisionConfig {
     // Language model config
@@ -110,16 +110,33 @@ impl Model for Phi3VisionModelV2 {
 
         let vision_encoder = Phi3VisionEncoder::new(&config, &device)?;
         let projector = Phi3VisionProjector::new(&config, &device)?;
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let lm_head = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let lm_head = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for _ in 0..config.num_hidden_layers {
             layers.push(Phi3VisionDecoderLayer::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, vision_encoder, projector, embed_tokens, layers, norm, lm_head })
+        Ok(Self {
+            config,
+            device,
+            vision_encoder,
+            projector,
+            embed_tokens,
+            layers,
+            norm,
+            lm_head,
+        })
     }
 
     fn from_weights(config: Phi3VisionConfig, weights: ModelWeights) -> Result<Self> {
@@ -140,7 +157,10 @@ impl Model for Phi3VisionModelV2 {
                 hidden = ops_fn::rms_norm(&hidden, &self.norm, self.config.rms_norm_eps)?;
                 let logits = ops_fn::matmul(&hidden, &self.lm_head)?;
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("Phi-3-Vision requires text input")),
         }
@@ -155,7 +175,7 @@ impl Model for Phi3VisionModelV2 {
             let input_ids = Tensor::from_i64_slice(
                 &tokens.iter().map(|&t| t as i64).collect::<Vec<_>>(),
                 &[1, tokens.len()],
-                &self.device
+                &self.device,
             )?;
             let inputs = ModelInputs::text(input_ids);
             let outputs = self.forward(&inputs)?;
@@ -170,7 +190,8 @@ impl Model for Phi3VisionModelV2 {
             let start = (seq_len - 1) * self.config.vocab_size;
             let last_logits = &logits_vec[start..start + self.config.vocab_size];
 
-            let next_token = last_logits.iter()
+            let next_token = last_logits
+                .iter()
                 .enumerate()
                 .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
                 .map(|(idx, _)| idx as u32)
@@ -185,11 +206,17 @@ impl Model for Phi3VisionModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = (self.config.vocab_size * self.config.hidden_size +
-            self.config.num_hidden_layers * 4 * self.config.hidden_size * self.config.hidden_size) * 4;
+        let param_size = (self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * 4
+                * self.config.hidden_size
+                * self.config.hidden_size)
+            * 4;
         MemoryRequirements {
             gpu_memory: param_size,
             cpu_memory: param_size / 4,
@@ -227,9 +254,21 @@ impl Phi3VisionEncoder {
         let num_patches = (config.vision_image_size / config.vision_patch_size).pow(2);
         let patch_dim = 3 * config.vision_patch_size * config.vision_patch_size;
 
-        let patch_embed = ops_fn::zeros(&[patch_dim, config.vision_hidden_size], DataType::Float32, device)?;
-        let cls_token = ops_fn::zeros(&[1, 1, config.vision_hidden_size], DataType::Float32, device)?;
-        let pos_embed = ops_fn::zeros(&[1, num_patches + 1, config.vision_hidden_size], DataType::Float32, device)?;
+        let patch_embed = ops_fn::zeros(
+            &[patch_dim, config.vision_hidden_size],
+            DataType::Float32,
+            device,
+        )?;
+        let cls_token = ops_fn::zeros(
+            &[1, 1, config.vision_hidden_size],
+            DataType::Float32,
+            device,
+        )?;
+        let pos_embed = ops_fn::zeros(
+            &[1, num_patches + 1, config.vision_hidden_size],
+            DataType::Float32,
+            device,
+        )?;
         let norm = ops_fn::zeros(&[config.vision_hidden_size], DataType::Float32, device)?;
 
         let mut blocks = Vec::with_capacity(config.vision_num_hidden_layers);
@@ -237,7 +276,14 @@ impl Phi3VisionEncoder {
             blocks.push(VitBlock::new(config, device)?);
         }
 
-        Ok(Self { patch_embed, cls_token, pos_embed, blocks, norm, config: config.clone() })
+        Ok(Self {
+            patch_embed,
+            cls_token,
+            pos_embed,
+            blocks,
+            norm,
+            config: config.clone(),
+        })
     }
 }
 
@@ -247,11 +293,27 @@ impl VitBlock {
 
         Ok(Self {
             norm1: ops_fn::zeros(&[config.vision_hidden_size], DataType::Float32, device)?,
-            attn_qkv: ops_fn::zeros(&[config.vision_hidden_size, config.vision_hidden_size * 3], DataType::Float32, device)?,
-            attn_proj: ops_fn::zeros(&[config.vision_hidden_size, config.vision_hidden_size], DataType::Float32, device)?,
+            attn_qkv: ops_fn::zeros(
+                &[config.vision_hidden_size, config.vision_hidden_size * 3],
+                DataType::Float32,
+                device,
+            )?,
+            attn_proj: ops_fn::zeros(
+                &[config.vision_hidden_size, config.vision_hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             norm2: ops_fn::zeros(&[config.vision_hidden_size], DataType::Float32, device)?,
-            mlp_fc1: ops_fn::zeros(&[config.vision_hidden_size, config.vision_intermediate_size], DataType::Float32, device)?,
-            mlp_fc2: ops_fn::zeros(&[config.vision_intermediate_size, config.vision_hidden_size], DataType::Float32, device)?,
+            mlp_fc1: ops_fn::zeros(
+                &[config.vision_hidden_size, config.vision_intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            mlp_fc2: ops_fn::zeros(
+                &[config.vision_intermediate_size, config.vision_hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.vision_num_attention_heads,
             head_dim,
         })
@@ -261,8 +323,16 @@ impl VitBlock {
 impl Phi3VisionProjector {
     fn new(config: &Phi3VisionConfig, device: &Device) -> Result<Self> {
         Ok(Self {
-            linear1: ops_fn::zeros(&[config.vision_hidden_size, config.hidden_size], DataType::Float32, device)?,
-            linear2: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
+            linear1: ops_fn::zeros(
+                &[config.vision_hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            linear2: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
 }
@@ -273,12 +343,32 @@ impl Phi3VisionDecoderLayer {
         let qkv_dim = config.hidden_size + 2 * (config.num_key_value_heads * head_dim);
 
         Ok(Self {
-            self_attn_qkv: ops_fn::zeros(&[config.hidden_size, qkv_dim], DataType::Float32, device)?,
-            self_attn_o: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            mlp_gate_up: ops_fn::zeros(&[config.hidden_size, config.intermediate_size * 2], DataType::Float32, device)?,
-            mlp_down: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            self_attn_qkv: ops_fn::zeros(
+                &[config.hidden_size, qkv_dim],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_o: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            mlp_gate_up: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size * 2],
+                DataType::Float32,
+                device,
+            )?,
+            mlp_down: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             input_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
-            post_attention_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
+            post_attention_layernorm: ops_fn::zeros(
+                &[config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             num_kv_heads: config.num_key_value_heads,
             head_dim,
@@ -299,24 +389,41 @@ impl Phi3VisionDecoderLayer {
         let q_dim = self.num_heads * self.head_dim;
         let kv_dim = self.num_kv_heads * self.head_dim;
 
-        let q = qkv_candle.narrow(2, 0, q_dim)?
+        let q = qkv_candle
+            .narrow(2, 0, q_dim)?
             .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
             .transpose(1, 2)?;
-        let k = qkv_candle.narrow(2, q_dim, kv_dim)?
+        let k = qkv_candle
+            .narrow(2, q_dim, kv_dim)?
             .reshape(&[batch_size, seq_len, self.num_kv_heads, self.head_dim])?
             .transpose(1, 2)?;
-        let v = qkv_candle.narrow(2, q_dim + kv_dim, kv_dim)?
+        let v = qkv_candle
+            .narrow(2, q_dim + kv_dim, kv_dim)?
             .reshape(&[batch_size, seq_len, self.num_kv_heads, self.head_dim])?
             .transpose(1, 2)?;
 
         // GQA expansion
         let num_groups = self.num_heads / self.num_kv_heads;
         let (k, v) = if num_groups > 1 {
-            let k = k.unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_kv_heads, num_groups, seq_len, self.head_dim])?
+            let k = k
+                .unsqueeze(2)?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_kv_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
-            let v = v.unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_kv_heads, num_groups, seq_len, self.head_dim])?
+            let v = v
+                .unsqueeze(2)?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_kv_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k, v)
         } else {
@@ -343,9 +450,11 @@ impl Phi3VisionDecoderLayer {
         let attn_weights = candle_nn::ops::softmax_last_dim(&scores)?;
         let attn_output = attn_weights.matmul(&v.contiguous()?)?;
 
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
         let attn_output = ops_fn::matmul(&attn_output, &self.self_attn_o)?;

@@ -8,12 +8,12 @@
 //!   cargo run --bin test_ollama -p runtime -- --list-cached
 
 use anyhow::Result;
-use runtime::ollama::OllamaRegistry;
-use runtime::weight_loader_core::UnifiedWeightLoader;
 use runtime::model_core::{Model, ModelInputs, ModelOutputs};
-use runtime::models_v2::llama::{LlamaModelV2, LlamaConfig};
-use runtime::tokenizer::Tokenizer;
+use runtime::models_v2::llama::{LlamaConfig, LlamaModelV2};
+use runtime::ollama::OllamaRegistry;
 use runtime::tensor_core::Tensor;
+use runtime::tokenizer::Tokenizer;
+use runtime::weight_loader_core::UnifiedWeightLoader;
 use std::env;
 
 // Use TinyLlama by default - it's Llama-compatible and ~600MB
@@ -106,9 +106,14 @@ async fn main() -> Result<()> {
         }
     };
 
-    println!("Using config: vocab_size={}, hidden={}, layers={}, heads={}/{}",
-        config.vocab_size, config.hidden_size, config.num_hidden_layers,
-        config.num_attention_heads, config.num_key_value_heads);
+    println!(
+        "Using config: vocab_size={}, hidden={}, layers={}, heads={}/{}",
+        config.vocab_size,
+        config.hidden_size,
+        config.num_hidden_layers,
+        config.num_attention_heads,
+        config.num_key_value_heads
+    );
 
     let model = LlamaModelV2::from_weights(config, weights)?;
     println!("Model created successfully!");
@@ -160,9 +165,7 @@ async fn main() -> Result<()> {
                 .squeeze(0)?
         } else {
             let seq_len = shape[0];
-            logits_candle
-                .narrow(0, seq_len - 1, 1)?
-                .squeeze(0)?
+            logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
         };
 
         // Greedy sampling

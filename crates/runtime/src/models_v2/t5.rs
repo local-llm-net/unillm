@@ -5,10 +5,10 @@
 //! - Encoder-decoder architecture with relative position embeddings
 //! - Bidirectional attention in encoder, causal + cross-attention in decoder
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(T5Config {
     vocab_size: usize = 32128,
@@ -90,8 +90,8 @@ pub struct T5LayerCrossAttention {
 }
 
 pub struct T5LayerFF {
-    wi: Tensor,      // Input projection
-    wo: Tensor,      // Output projection
+    wi: Tensor,           // Input projection
+    wo: Tensor,           // Output projection
     wi_1: Option<Tensor>, // For gated activations (T5 v1.1)
     layer_norm: Tensor,
     is_gated: bool,
@@ -115,7 +115,11 @@ impl Model for T5ModelV2 {
 
     fn new(config: T5Config) -> Result<Self> {
         let device = Device::CPU;
-        let shared = ops_fn::zeros(&[config.vocab_size, config.d_model], DataType::Float32, &device)?;
+        let shared = ops_fn::zeros(
+            &[config.vocab_size, config.d_model],
+            DataType::Float32,
+            &device,
+        )?;
 
         let encoder = T5Stack::new(&config, &device, false)?;
         let decoder = T5Stack::new(&config, &device, true)?;
@@ -123,10 +127,21 @@ impl Model for T5ModelV2 {
         let lm_head = if config.tie_word_embeddings {
             None // Will use shared embeddings
         } else {
-            Some(ops_fn::zeros(&[config.d_model, config.vocab_size], DataType::Float32, &device)?)
+            Some(ops_fn::zeros(
+                &[config.d_model, config.vocab_size],
+                DataType::Float32,
+                &device,
+            )?)
         };
 
-        Ok(Self { config, device, shared, encoder, decoder, lm_head })
+        Ok(Self {
+            config,
+            device,
+            shared,
+            encoder,
+            decoder,
+            lm_head,
+        })
     }
 
     fn from_weights(config: T5Config, weights: ModelWeights) -> Result<Self> {
@@ -198,10 +213,13 @@ impl Model for T5ModelV2 {
 
         // 2. Create encoder input tensor
         let input_i64: Vec<i64> = input_tokens.iter().map(|&t| t as i64).collect();
-        let input_tensor = Tensor::from_i64_slice(&input_i64, &[1, input_tokens.len()], &self.device)?;
+        let input_tensor =
+            Tensor::from_i64_slice(&input_i64, &[1, input_tokens.len()], &self.device)?;
 
         // 3. Run encoder once to get hidden states
-        let encoder_hidden_states = self.encoder.forward(&input_tensor, &self.shared, None, None)?;
+        let encoder_hidden_states =
+            self.encoder
+                .forward(&input_tensor, &self.shared, None, None)?;
 
         // 4. Initialize decoder input with decoder_start_token_id
         let mut decoder_tokens: Vec<i64> = vec![self.config.decoder_start_token_id];
@@ -209,11 +227,8 @@ impl Model for T5ModelV2 {
         // 5. Autoregressive generation loop
         for _ in 0..config.max_new_tokens {
             // Create decoder input tensor
-            let decoder_tensor = Tensor::from_i64_slice(
-                &decoder_tokens,
-                &[1, decoder_tokens.len()],
-                &self.device,
-            )?;
+            let decoder_tensor =
+                Tensor::from_i64_slice(&decoder_tokens, &[1, decoder_tokens.len()], &self.device)?;
 
             // Run decoder with cached encoder hidden states
             let decoder_hidden_states = self.decoder.forward(
@@ -237,7 +252,10 @@ impl Model for T5ModelV2 {
             let seq_len = if shape.len() == 3 { shape[1] } else { shape[0] };
 
             let last_logits = if shape.len() == 3 {
-                logits_candle.narrow(1, seq_len - 1, 1)?.squeeze(1)?.squeeze(0)?
+                logits_candle
+                    .narrow(1, seq_len - 1, 1)?
+                    .squeeze(1)?
+                    .squeeze(0)?
             } else {
                 logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
             };
@@ -247,13 +265,12 @@ impl Model for T5ModelV2 {
             // Greedy sampling (can be extended with temperature, top-k, top-p)
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -293,7 +310,8 @@ impl Model for T5ModelV2 {
         }
 
         // 6. Decode output tokens (skip decoder_start_token)
-        let output_tokens: Vec<u32> = decoder_tokens.iter()
+        let output_tokens: Vec<u32> = decoder_tokens
+            .iter()
             .skip(1) // Skip decoder_start_token
             .map(|&t| t as u32)
             .collect();
@@ -306,9 +324,10 @@ impl Model for T5ModelV2 {
     }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = (self.config.vocab_size * self.config.d_model +
-                         self.config.num_layers * 2 * self.config.d_model * self.config.d_model * 4 +
-                         self.config.num_decoder_layers * 2 * self.config.d_model * self.config.d_model * 4) * 4;
+        let param_size = (self.config.vocab_size * self.config.d_model
+            + self.config.num_layers * 2 * self.config.d_model * self.config.d_model * 4
+            + self.config.num_decoder_layers * 2 * self.config.d_model * self.config.d_model * 4)
+            * 4;
         MemoryRequirements {
             gpu_memory: param_size,
             cpu_memory: param_size / 4,
@@ -341,7 +360,12 @@ impl T5Stack {
         for i in 0..num_layers {
             // Only first layer has relative position bias
             let has_relative_attention_bias = i == 0;
-            block.push(T5Block::new(config, device, is_decoder, has_relative_attention_bias)?);
+            block.push(T5Block::new(
+                config,
+                device,
+                is_decoder,
+                has_relative_attention_bias,
+            )?);
         }
 
         let final_layer_norm = ops_fn::zeros(&[config.d_model], DataType::Float32, device)?;
@@ -373,7 +397,11 @@ impl T5Stack {
         let cross_position_bias = if self.is_decoder {
             if let Some(enc_hidden) = encoder_hidden_states {
                 let enc_shape = enc_hidden.shape();
-                let enc_seq_len = if enc_shape.len() == 3 { enc_shape[1] } else { enc_shape[0] };
+                let enc_seq_len = if enc_shape.len() == 3 {
+                    enc_shape[1]
+                } else {
+                    enc_shape[0]
+                };
                 Some(self.compute_position_bias(seq_len, enc_seq_len)?)
             } else {
                 None
@@ -394,7 +422,12 @@ impl T5Stack {
         }
 
         // Final layer norm
-        ops_fn::layer_norm(&hidden_states, &self.final_layer_norm, None, self.config.layer_norm_epsilon)
+        ops_fn::layer_norm(
+            &hidden_states,
+            &self.final_layer_norm,
+            None,
+            self.config.layer_norm_epsilon,
+        )
     }
 
     /// Compute relative position bias for T5 attention
@@ -432,13 +465,23 @@ impl T5Stack {
 }
 
 impl T5Block {
-    fn new(config: &T5Config, device: &Device, is_decoder: bool, has_relative_attention_bias: bool) -> Result<Self> {
+    fn new(
+        config: &T5Config,
+        device: &Device,
+        is_decoder: bool,
+        has_relative_attention_bias: bool,
+    ) -> Result<Self> {
         // Self-attention layer
-        let self_attention = T5LayerSelfAttention::new(config, device, is_decoder, has_relative_attention_bias)?;
+        let self_attention =
+            T5LayerSelfAttention::new(config, device, is_decoder, has_relative_attention_bias)?;
 
         // Cross-attention layer (decoder only)
         let cross_attention = if is_decoder {
-            Some(T5LayerCrossAttention::new(config, device, has_relative_attention_bias)?)
+            Some(T5LayerCrossAttention::new(
+                config,
+                device,
+                has_relative_attention_bias,
+            )?)
         } else {
             None
         };
@@ -473,7 +516,9 @@ impl T5Block {
         let hidden_states = ops_fn::add(hidden_states, &attn_output)?;
 
         // 2. Cross-attention (decoder only) with residual
-        let hidden_states = if let (Some(cross_attn), Some(enc_hidden)) = (&self.cross_attention, encoder_hidden_states) {
+        let hidden_states = if let (Some(cross_attn), Some(enc_hidden)) =
+            (&self.cross_attention, encoder_hidden_states)
+        {
             let cross_output = cross_attn.forward(
                 &hidden_states,
                 enc_hidden,
@@ -492,7 +537,8 @@ impl T5Block {
 
     fn load_weights(&mut self, weights: &ModelWeights, prefix: &str) -> Result<()> {
         // Load self-attention weights
-        self.self_attention.load_weights(weights, &format!("{}.layer.0", prefix))?;
+        self.self_attention
+            .load_weights(weights, &format!("{}.layer.0", prefix))?;
 
         // Load cross-attention weights (decoder only)
         if let Some(ref mut cross_attn) = self.cross_attention {
@@ -501,7 +547,8 @@ impl T5Block {
 
         // Load feed-forward weights
         let ff_layer_idx = if self.is_decoder { 2 } else { 1 };
-        self.ff.load_weights(weights, &format!("{}.layer.{}", prefix, ff_layer_idx))?;
+        self.ff
+            .load_weights(weights, &format!("{}.layer.{}", prefix, ff_layer_idx))?;
 
         Ok(())
     }
@@ -517,11 +564,19 @@ impl T5Block {
 }
 
 impl T5LayerSelfAttention {
-    fn new(config: &T5Config, device: &Device, is_decoder: bool, has_relative_attention_bias: bool) -> Result<Self> {
+    fn new(
+        config: &T5Config,
+        device: &Device,
+        is_decoder: bool,
+        has_relative_attention_bias: bool,
+    ) -> Result<Self> {
         let attention = T5Attention::new(config, device, is_decoder, has_relative_attention_bias)?;
         let layer_norm = ops_fn::zeros(&[config.d_model], DataType::Float32, device)?;
 
-        Ok(Self { attention, layer_norm })
+        Ok(Self {
+            attention,
+            layer_norm,
+        })
     }
 
     fn forward(
@@ -535,7 +590,8 @@ impl T5LayerSelfAttention {
         let normed = ops_fn::layer_norm(hidden_states, &self.layer_norm, None, 1e-6)?;
 
         // Self-attention
-        self.attention.forward(&normed, key_value_states, position_bias, attention_mask)
+        self.attention
+            .forward(&normed, key_value_states, position_bias, attention_mask)
     }
 
     fn load_weights(&mut self, weights: &ModelWeights, prefix: &str) -> Result<()> {
@@ -545,7 +601,8 @@ impl T5LayerSelfAttention {
         }
 
         // Attention weights
-        self.attention.load_weights(weights, &format!("{}.SelfAttention", prefix))?;
+        self.attention
+            .load_weights(weights, &format!("{}.SelfAttention", prefix))?;
 
         Ok(())
     }
@@ -563,7 +620,10 @@ impl T5LayerCrossAttention {
         let attention = T5Attention::new(config, device, false, has_relative_attention_bias)?;
         let layer_norm = ops_fn::zeros(&[config.d_model], DataType::Float32, device)?;
 
-        Ok(Self { attention, layer_norm })
+        Ok(Self {
+            attention,
+            layer_norm,
+        })
     }
 
     fn forward(
@@ -577,7 +637,8 @@ impl T5LayerCrossAttention {
         let normed = ops_fn::layer_norm(hidden_states, &self.layer_norm, None, 1e-6)?;
 
         // Cross-attention (query from decoder, key/value from encoder)
-        self.attention.forward(&normed, key_value_states, position_bias, attention_mask)
+        self.attention
+            .forward(&normed, key_value_states, position_bias, attention_mask)
     }
 
     fn load_weights(&mut self, weights: &ModelWeights, prefix: &str) -> Result<()> {
@@ -587,7 +648,8 @@ impl T5LayerCrossAttention {
         }
 
         // Attention weights
-        self.attention.load_weights(weights, &format!("{}.EncDecAttention", prefix))?;
+        self.attention
+            .load_weights(weights, &format!("{}.EncDecAttention", prefix))?;
 
         Ok(())
     }
@@ -601,14 +663,17 @@ impl T5LayerCrossAttention {
 
 impl T5LayerFF {
     fn new(config: &T5Config, device: &Device) -> Result<Self> {
-        let is_gated = config.is_gated_act ||
-                       config.feed_forward_proj.contains("gated");
+        let is_gated = config.is_gated_act || config.feed_forward_proj.contains("gated");
 
         let wi = ops_fn::zeros(&[config.d_model, config.d_ff], DataType::Float32, device)?;
         let wo = ops_fn::zeros(&[config.d_ff, config.d_model], DataType::Float32, device)?;
 
         let wi_1 = if is_gated {
-            Some(ops_fn::zeros(&[config.d_model, config.d_ff], DataType::Float32, device)?)
+            Some(ops_fn::zeros(
+                &[config.d_model, config.d_ff],
+                DataType::Float32,
+                device,
+            )?)
         } else {
             None
         };
@@ -697,7 +762,12 @@ impl T5LayerFF {
 }
 
 impl T5Attention {
-    fn new(config: &T5Config, device: &Device, is_decoder: bool, has_relative_attention_bias: bool) -> Result<Self> {
+    fn new(
+        config: &T5Config,
+        device: &Device,
+        is_decoder: bool,
+        has_relative_attention_bias: bool,
+    ) -> Result<Self> {
         let inner_dim = config.num_heads * config.d_kv;
 
         // Q, K, V, O projections
@@ -745,7 +815,11 @@ impl T5Attention {
         };
 
         let kv_shape = key_value_states.shape();
-        let kv_seq_len = if kv_shape.len() == 3 { kv_shape[1] } else { kv_shape[0] };
+        let kv_seq_len = if kv_shape.len() == 3 {
+            kv_shape[1]
+        } else {
+            kv_shape[0]
+        };
 
         // Project to Q, K, V
         let query = ops_fn::matmul(hidden_states, &self.q)?;
@@ -789,7 +863,8 @@ impl T5Attention {
                     }
                 }
             }
-            let causal_mask = candle_core::Tensor::from_vec(mask_data, &[1, 1, seq_len, kv_seq_len], device)?;
+            let causal_mask =
+                candle_core::Tensor::from_vec(mask_data, &[1, 1, seq_len, kv_seq_len], device)?;
             scores.broadcast_add(&causal_mask)?
         } else {
             scores
@@ -810,9 +885,11 @@ impl T5Attention {
         let attn_output = attention_weights.matmul(&v_reshaped.contiguous()?)?;
 
         // Reshape back: [batch, heads, seq, d_kv] -> [batch, seq, heads * d_kv]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.d_kv])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.d_kv,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -898,10 +975,10 @@ fn relative_position_bucket(
         relative_buckets + relative_position
     } else {
         // The other half are for logarithmically bigger bins
-        let relative_position_if_large = max_exact +
-            ((relative_position as f32 / max_exact as f32).ln() /
-             (max_distance as f32 / max_exact as f32).ln() *
-             (num_buckets - max_exact) as f32) as usize;
+        let relative_position_if_large = max_exact
+            + ((relative_position as f32 / max_exact as f32).ln()
+                / (max_distance as f32 / max_exact as f32).ln()
+                * (num_buckets - max_exact) as f32) as usize;
         relative_buckets + relative_position_if_large.min(num_buckets - 1)
     }
 }
@@ -952,7 +1029,11 @@ mod tests {
 
         let outputs = model.forward(&inputs).unwrap();
         match outputs {
-            ModelOutputs::Sequence { logits, encoder_hidden_states, decoder_hidden_states } => {
+            ModelOutputs::Sequence {
+                logits,
+                encoder_hidden_states,
+                decoder_hidden_states,
+            } => {
                 assert_eq!(logits.shape(), &[2, 8, 100]); // batch, seq, vocab
                 assert!(encoder_hidden_states.is_some());
                 assert!(decoder_hidden_states.is_some());

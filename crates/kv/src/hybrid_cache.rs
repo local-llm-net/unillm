@@ -251,7 +251,9 @@ impl RadixCache {
         let mut traversed = 0;
         while traversed < tokens.len() {
             let next_token = tokens[traversed];
-            let child_id = self.nodes.get(&current_node_id)
+            let child_id = self
+                .nodes
+                .get(&current_node_id)
                 .and_then(|node| node.children.get(&next_token))
                 .map(|child| child.node_id);
             match child_id {

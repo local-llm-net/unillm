@@ -6,10 +6,10 @@
 //! - Pre-norm or post-norm layer normalization
 //! - Uses unified Tensor type from tensor_core
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// GPT-2 model configuration
 model_config!(GPT2Config {
@@ -52,8 +52,8 @@ pub struct GPT2ModelV2 {
     config: GPT2Config,
     device: Device,
 
-    wte: Tensor,  // Token embeddings
-    wpe: Tensor,  // Position embeddings
+    wte: Tensor, // Token embeddings
+    wpe: Tensor, // Position embeddings
     layers: Vec<GPT2Layer>,
     ln_f: Tensor, // Final layer norm
     lm_head: Tensor,
@@ -69,8 +69,8 @@ pub struct GPT2Layer {
 
 /// GPT-2 attention
 pub struct GPT2Attention {
-    c_attn: Tensor,  // Combined QKV projection
-    c_proj: Tensor,  // Output projection
+    c_attn: Tensor, // Combined QKV projection
+    c_proj: Tensor, // Output projection
     num_heads: usize,
     head_dim: usize,
     scale: f32,
@@ -88,14 +88,26 @@ impl Model for GPT2ModelV2 {
     fn new(config: GPT2Config) -> Result<Self> {
         let device = Device::CPU;
 
-        let wte = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
-        let wpe = ops_fn::zeros(&[config.max_position_embeddings, config.hidden_size], DataType::Float32, &device)?;
+        let wte = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
+        let wpe = ops_fn::zeros(
+            &[config.max_position_embeddings, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let ln_f = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             wte.clone()
         } else {
-            ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?
+            ops_fn::zeros(
+                &[config.hidden_size, config.vocab_size],
+                DataType::Float32,
+                &device,
+            )?
         };
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
@@ -152,7 +164,8 @@ impl Model for GPT2ModelV2 {
 
                 // Position embeddings
                 let position_ids: Vec<i64> = (0..seq_len as i64).collect();
-                let position_tensor = Tensor::from_i64_slice(&position_ids, &[1, seq_len], &self.device)?;
+                let position_tensor =
+                    Tensor::from_i64_slice(&position_ids, &[1, seq_len], &self.device)?;
                 let position_embeds = ops_fn::embedding(&position_tensor, &self.wpe)?;
                 hidden_states = ops_fn::add(&hidden_states, &position_embeds)?;
 
@@ -162,7 +175,12 @@ impl Model for GPT2ModelV2 {
                 }
 
                 // Final layer norm
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.ln_f, None, self.config.layer_norm_eps)?;
+                hidden_states = ops_fn::layer_norm(
+                    &hidden_states,
+                    &self.ln_f,
+                    None,
+                    self.config.layer_norm_eps,
+                )?;
 
                 // LM head (tied weights)
                 let logits = if self.config.tie_word_embeddings {
@@ -175,7 +193,8 @@ impl Model for GPT2ModelV2 {
                     let hidden_size = hidden_candle.dims()[2];
                     let flat = hidden_candle.reshape(&[batch * seq, hidden_size])?;
                     let logits_flat = flat.matmul(&wte_candle.t()?)?;
-                    let logits_candle = logits_flat.reshape(&[batch, seq, self.config.vocab_size])?;
+                    let logits_candle =
+                        logits_flat.reshape(&[batch, seq, self.config.vocab_size])?;
                     Tensor::from_candle(logits_candle)
                 } else {
                     ops_fn::matmul(&hidden_states, &self.lm_head)?
@@ -207,7 +226,8 @@ impl Model for GPT2ModelV2 {
             let context = &tokens[start_idx..];
 
             let tokens_i64: Vec<i64> = context.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, context.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, context.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -227,7 +247,10 @@ impl Model for GPT2ModelV2 {
 
             let last_logits = if shape.len() == 3 {
                 let seq_len = shape[1];
-                logits_candle.narrow(1, seq_len - 1, 1)?.squeeze(1)?.squeeze(0)?
+                logits_candle
+                    .narrow(1, seq_len - 1, 1)?
+                    .squeeze(1)?
+                    .squeeze(0)?
             } else {
                 let seq_len = shape[0];
                 logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
@@ -239,7 +262,10 @@ impl Model for GPT2ModelV2 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_val).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_val).exp() / exp_sum)
+                    .collect();
 
                 let mut rng = rand::thread_rng();
                 let random_val: f32 = rng.gen();
@@ -255,7 +281,12 @@ impl Model for GPT2ModelV2 {
                 }
                 sampled
             } else {
-                logits_vec.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i as u32).unwrap_or(0)
+                logits_vec
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(0)
             };
 
             if next_token == config.eos_token_id {
@@ -273,17 +304,18 @@ impl Model for GPT2ModelV2 {
     }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = self.config.vocab_size * self.config.hidden_size +
-                        self.config.max_position_embeddings * self.config.hidden_size +
-                        self.config.num_hidden_layers * (
-                            3 * self.config.hidden_size * self.config.hidden_size +
-                            2 * self.config.hidden_size * self.config.intermediate_size
-                        );
+        let param_size = self.config.vocab_size * self.config.hidden_size
+            + self.config.max_position_embeddings * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (3 * self.config.hidden_size * self.config.hidden_size
+                    + 2 * self.config.hidden_size * self.config.intermediate_size);
 
         let param_bytes = param_size * 4;
-        let kv_cache_bytes = 2 * self.config.num_hidden_layers *
-                           self.config.max_position_embeddings *
-                           self.config.hidden_size * 4;
+        let kv_cache_bytes = 2
+            * self.config.num_hidden_layers
+            * self.config.max_position_embeddings
+            * self.config.hidden_size
+            * 4;
 
         MemoryRequirements {
             gpu_memory: param_bytes,
@@ -315,7 +347,12 @@ impl GPT2Layer {
         let ln_1 = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
         let ln_2 = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
-        Ok(Self { attn, mlp, ln_1, ln_2 })
+        Ok(Self {
+            attn,
+            mlp,
+            ln_1,
+            ln_2,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -373,8 +410,16 @@ impl GPT2Attention {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         // GPT-2 uses combined QKV projection
-        let c_attn = ops_fn::zeros(&[config.hidden_size, 3 * config.hidden_size], DataType::Float32, device)?;
-        let c_proj = ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?;
+        let c_attn = ops_fn::zeros(
+            &[config.hidden_size, 3 * config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
+        let c_proj = ops_fn::zeros(
+            &[config.hidden_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             c_attn,
@@ -399,9 +444,15 @@ impl GPT2Attention {
         let v = qkv_candle.narrow(2, 2 * hidden_size, hidden_size)?;
 
         // Reshape for multi-head attention
-        let q = q.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = k.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = v.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = q
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = k
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = v
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         // Attention scores
         let k_t = k.transpose(2, 3)?.contiguous()?;
@@ -429,7 +480,10 @@ impl GPT2Attention {
         let attn_output = attention_weights.matmul(&v)?;
 
         // Reshape back
-        let attn_output = attn_output.transpose(1, 2)?.reshape(&[batch_size, seq_len, hidden_size])?;
+        let attn_output =
+            attn_output
+                .transpose(1, 2)?
+                .reshape(&[batch_size, seq_len, hidden_size])?;
         let attn_output = Tensor::from_candle(attn_output);
 
         // Output projection
@@ -445,8 +499,16 @@ impl GPT2Attention {
 
 impl GPT2MLP {
     fn new(config: &GPT2Config, device: &Device) -> Result<Self> {
-        let c_fc = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let c_proj = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
+        let c_fc = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let c_proj = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self { c_fc, c_proj })
     }

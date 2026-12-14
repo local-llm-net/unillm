@@ -8,10 +8,10 @@
 //!
 //! Supports: AI21's Jamba models
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Jamba model configuration using the model_config macro
 model_config!(JambaConfig {
@@ -40,11 +40,11 @@ model_config!(JambaConfig {
     num_experts: usize = 16,
     num_experts_per_tok: usize = 2,
     // Hybrid architecture parameters
-    attn_layer_period: usize = 8,       // Attention layer every N layers
-    attn_layer_offset: usize = 4,       // Offset for first attention layer
+    attn_layer_period: usize = 8, // Attention layer every N layers
+    attn_layer_offset: usize = 4, // Offset for first attention layer
     use_mamba_preprocessing: bool = true,
-    mamba_d_inner: usize = 0,           // 0 = auto: hidden_size * expand
-    mamba_dt_rank: usize = 0,           // 0 = auto: ceil(hidden_size/16)
+    mamba_d_inner: usize = 0, // 0 = auto: hidden_size * expand
+    mamba_dt_rank: usize = 0, // 0 = auto: ceil(hidden_size/16)
 });
 
 impl JambaConfig {
@@ -166,14 +166,10 @@ impl Model for JambaModelV2 {
         let embed_tokens = ops_fn::zeros(
             &[config.vocab_size, config.hidden_size],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
-        let norm = ops_fn::zeros(
-            &[config.hidden_size],
-            DataType::Float32,
-            &device
-        )?;
+        let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             embed_tokens.clone()
@@ -181,7 +177,7 @@ impl Model for JambaModelV2 {
             ops_fn::zeros(
                 &[config.hidden_size, config.vocab_size],
                 DataType::Float32,
-                &device
+                &device,
             )?
         };
 
@@ -224,17 +220,19 @@ impl Model for JambaModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Text { input_ids, attention_mask, .. } => {
+            ModelInputs::Text {
+                input_ids,
+                attention_mask,
+                ..
+            } => {
                 let mut hidden_states = ops_fn::embedding(input_ids, &self.embed_tokens)?;
 
                 for layer in &self.layers {
-                    hidden_states = layer.forward(
-                        &hidden_states,
-                        attention_mask.as_ref(),
-                    )?;
+                    hidden_states = layer.forward(&hidden_states, attention_mask.as_ref())?;
                 }
 
-                hidden_states = ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
+                hidden_states =
+                    ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
                 let logits = ops_fn::matmul(&hidden_states, &self.lm_head)?;
 
                 Ok(ModelOutputs::Logits {
@@ -257,7 +255,7 @@ impl Model for JambaModelV2 {
             let input_ids = Tensor::from_i64_slice(
                 &tokens.iter().map(|&t| t as i64).collect::<Vec<_>>(),
                 &[1, tokens.len()],
-                &self.device
+                &self.device,
             )?;
 
             let inputs = ModelInputs::text(input_ids);
@@ -278,13 +276,12 @@ impl Model for JambaModelV2 {
             let logits_vec: Vec<f32> = last_logits.to_vec1()?;
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -323,16 +320,19 @@ impl Model for JambaModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = self.config.vocab_size * self.config.hidden_size +
-            self.config.num_hidden_layers * (
-                // Mamba/Attention parameters
-                4 * self.config.hidden_size * self.config.hidden_size +
+        let param_size = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (
+                    // Mamba/Attention parameters
+                    4 * self.config.hidden_size * self.config.hidden_size +
                 // MoE parameters
                 self.config.num_experts * 3 * self.config.hidden_size * self.config.intermediate_size
-            );
+                );
         let param_size = param_size * 4;
 
         MemoryRequirements {
@@ -381,12 +381,18 @@ impl JambaLayer {
         let residual = hidden_states.clone();
 
         // Pre-norm for mixer (Mamba or Attention)
-        let normed = ops_fn::rms_norm(hidden_states, &self.input_layernorm, self.config.rms_norm_eps)?;
+        let normed = ops_fn::rms_norm(
+            hidden_states,
+            &self.input_layernorm,
+            self.config.rms_norm_eps,
+        )?;
 
         // Apply mixer layer (Mamba or Attention)
         let mixed = match &self.layer_type {
             JambaLayerType::Mamba(mamba) => mamba.forward(&normed)?,
-            JambaLayerType::Attention(attn) => attn.forward(&normed, attention_mask, self.config.rope_theta)?,
+            JambaLayerType::Attention(attn) => {
+                attn.forward(&normed, attention_mask, self.config.rope_theta)?
+            }
         };
 
         // Residual connection
@@ -394,7 +400,11 @@ impl JambaLayer {
 
         // Pre-norm for MoE
         let residual = hidden_states.clone();
-        let normed = ops_fn::rms_norm(&hidden_states, &self.post_layernorm, self.config.rms_norm_eps)?;
+        let normed = ops_fn::rms_norm(
+            &hidden_states,
+            &self.post_layernorm,
+            self.config.rms_norm_eps,
+        )?;
 
         // Apply MoE
         let moe_out = self.moe.forward(&normed)?;
@@ -447,7 +457,11 @@ impl JambaMambaBlock {
         let d_state = config.d_state;
         let d_conv = config.d_conv;
 
-        let in_proj = ops_fn::zeros(&[config.hidden_size, d_inner * 2], DataType::Float32, device)?;
+        let in_proj = ops_fn::zeros(
+            &[config.hidden_size, d_inner * 2],
+            DataType::Float32,
+            device,
+        )?;
         let conv1d_weight = ops_fn::zeros(&[d_inner, d_conv], DataType::Float32, device)?;
         let conv1d_bias = Some(ops_fn::zeros(&[d_inner], DataType::Float32, device)?);
         let x_proj = ops_fn::zeros(&[d_inner, dt_rank + d_state * 2], DataType::Float32, device)?;
@@ -512,7 +526,7 @@ impl JambaMambaBlock {
         let zeros = candle_core::Tensor::zeros(
             &[batch_size, pad_len, self.d_inner],
             x_candle.dtype(),
-            x_candle.device()
+            x_candle.device(),
         )?;
 
         let x_padded = candle_core::Tensor::cat(&[&zeros, &x_candle], 1)?;
@@ -571,7 +585,7 @@ impl JambaMambaBlock {
         let mut h = candle_core::Tensor::zeros(
             &[batch_size, self.d_inner, self.d_state],
             candle_core::DType::F32,
-            x_candle.device()
+            x_candle.device(),
         )?;
 
         let mut outputs = Vec::new();
@@ -679,10 +693,26 @@ impl JambaAttentionBlock {
         let num_heads = config.num_attention_heads;
         let num_key_value_heads = config.num_key_value_heads;
 
-        let q_proj = ops_fn::zeros(&[config.hidden_size, num_heads * head_dim], DataType::Float32, device)?;
-        let k_proj = ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let v_proj = ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let o_proj = ops_fn::zeros(&[num_heads * head_dim, config.hidden_size], DataType::Float32, device)?;
+        let q_proj = ops_fn::zeros(
+            &[config.hidden_size, num_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let k_proj = ops_fn::zeros(
+            &[config.hidden_size, num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let v_proj = ops_fn::zeros(
+            &[config.hidden_size, num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let o_proj = ops_fn::zeros(
+            &[num_heads * head_dim, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             q_proj,
@@ -696,7 +726,12 @@ impl JambaAttentionBlock {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, _attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        _attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         let shape = hidden_states.shape();
         let (batch_size, seq_len, _) = (shape[0], shape[1], shape[2]);
 
@@ -724,18 +759,31 @@ impl JambaAttentionBlock {
             .transpose(1, 2)?;
 
         // Apply RoPE
-        let (q_with_rope, k_with_rope) = apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
+        let (q_with_rope, k_with_rope) =
+            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
 
         // Handle GQA - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
         let (k_expanded, v_expanded) = if num_groups > 1 {
             let k_rep = k_with_rope
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -772,9 +820,11 @@ impl JambaAttentionBlock {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, heads * head_dim]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -815,7 +865,7 @@ impl JambaMoE {
         let router = ops_fn::zeros(
             &[config.hidden_size, config.num_experts],
             DataType::Float32,
-            device
+            device,
         )?;
 
         let mut experts = Vec::with_capacity(config.num_experts);
@@ -839,7 +889,8 @@ impl JambaMoE {
         let router_logits = ops_fn::matmul(hidden_states, &self.router)?;
 
         // Get top-k experts along last dimension
-        let (topk_weights, topk_indices) = ops_fn::topk(&router_logits, self.num_experts_per_tok, -1)?;
+        let (topk_weights, topk_indices) =
+            ops_fn::topk(&router_logits, self.num_experts_per_tok, -1)?;
         let routing_weights = ops_fn::softmax(&topk_weights, -1)?;
 
         // Flatten for processing
@@ -855,7 +906,7 @@ impl JambaMoE {
         let mut output_candle = candle_core::Tensor::zeros(
             &[num_tokens, hidden_size],
             candle_core::DType::F32,
-            &candle_core::Device::Cpu
+            &candle_core::Device::Cpu,
         )?;
 
         // Process each token
@@ -864,7 +915,7 @@ impl JambaMoE {
             let mut tok_output = candle_core::Tensor::zeros(
                 &[1, hidden_size],
                 candle_core::DType::F32,
-                &candle_core::Device::Cpu
+                &candle_core::Device::Cpu,
             )?;
 
             let start = tok_idx * k;
@@ -873,13 +924,15 @@ impl JambaMoE {
                 let weight = all_weights[start + j];
 
                 if expert_idx < self.experts.len() {
-                    let expert_out = self.experts[expert_idx].forward(&Tensor::from_candle(tok_hidden.clone()))?;
+                    let expert_out = self.experts[expert_idx]
+                        .forward(&Tensor::from_candle(tok_hidden.clone()))?;
                     let weighted = expert_out.to_candle()?.affine(weight as f64, 0.0)?;
                     tok_output = tok_output.add(&weighted)?;
                 }
             }
 
-            output_candle = output_candle.slice_assign(&[tok_idx..tok_idx+1, 0..hidden_size], &tok_output)?;
+            output_candle =
+                output_candle.slice_assign(&[tok_idx..tok_idx + 1, 0..hidden_size], &tok_output)?;
         }
 
         // Reshape back
@@ -912,11 +965,27 @@ impl JambaMoE {
 
 impl JambaExpert {
     fn new(config: &JambaConfig, device: &Device) -> Result<Self> {
-        let gate_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let up_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let down_proj = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
+        let gate_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let up_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let down_proj = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
-        Ok(Self { gate_proj, up_proj, down_proj })
+        Ok(Self {
+            gate_proj,
+            up_proj,
+            down_proj,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -927,8 +996,16 @@ impl JambaExpert {
         ops_fn::matmul(&hidden, &self.down_proj)
     }
 
-    fn load_weights(&mut self, weights: &ModelWeights, layer_idx: usize, expert_idx: usize) -> Result<()> {
-        let prefix = format!("model.layers.{}.block_sparse_moe.experts.{}", layer_idx, expert_idx);
+    fn load_weights(
+        &mut self,
+        weights: &ModelWeights,
+        layer_idx: usize,
+        expert_idx: usize,
+    ) -> Result<()> {
+        let prefix = format!(
+            "model.layers.{}.block_sparse_moe.experts.{}",
+            layer_idx, expert_idx
+        );
 
         if let Some(w) = weights.get(&format!("{}.w1.weight", prefix)) {
             self.gate_proj = ops_fn::transpose(w)?;
@@ -1004,9 +1081,11 @@ fn apply_rope(
     let cos_q = cos.broadcast_as(&[q_shape[0], q_shape[1], seq_len, half_dim])?;
     let sin_q = sin.broadcast_as(&[q_shape[0], q_shape[1], seq_len, half_dim])?;
 
-    let q_rotated_first = (q_first_half.broadcast_mul(&cos_q)?
+    let q_rotated_first = (q_first_half
+        .broadcast_mul(&cos_q)?
         .sub(&q_second_half.broadcast_mul(&sin_q)?))?;
-    let q_rotated_second = (q_first_half.broadcast_mul(&sin_q)?
+    let q_rotated_second = (q_first_half
+        .broadcast_mul(&sin_q)?
         .add(&q_second_half.broadcast_mul(&cos_q)?))?;
 
     let q_rotated = candle_core::Tensor::cat(&[&q_rotated_first, &q_rotated_second], 3)?;
@@ -1019,9 +1098,11 @@ fn apply_rope(
     let cos_k = cos.broadcast_as(&[k_shape[0], k_shape[1], seq_len, half_dim])?;
     let sin_k = sin.broadcast_as(&[k_shape[0], k_shape[1], seq_len, half_dim])?;
 
-    let k_rotated_first = (k_first_half.broadcast_mul(&cos_k)?
+    let k_rotated_first = (k_first_half
+        .broadcast_mul(&cos_k)?
         .sub(&k_second_half.broadcast_mul(&sin_k)?))?;
-    let k_rotated_second = (k_first_half.broadcast_mul(&sin_k)?
+    let k_rotated_second = (k_first_half
+        .broadcast_mul(&sin_k)?
         .add(&k_second_half.broadcast_mul(&cos_k)?))?;
 
     let k_rotated = candle_core::Tensor::cat(&[&k_rotated_first, &k_rotated_second], 3)?;

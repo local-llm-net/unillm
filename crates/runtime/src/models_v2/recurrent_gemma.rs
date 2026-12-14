@@ -8,10 +8,10 @@
 //!
 //! Supports: RecurrentGemma-2B, RecurrentGemma-9B
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// RecurrentGemma model configuration
 model_config!(RecurrentGemmaConfig {
@@ -25,9 +25,9 @@ model_config!(RecurrentGemmaConfig {
     max_position_embeddings: usize = 8192,
     rms_norm_eps: f32 = 1e-6,
     rope_theta: f32 = 10000.0,
-    attention_window_size: usize = 2048,  // Local attention window
-    lru_width: usize = 0,                 // 0 = auto: hidden_size
-    recurrent_block_ratio: usize = 2,     // 1 attention per N blocks
+    attention_window_size: usize = 2048, // Local attention window
+    lru_width: usize = 0,                // 0 = auto: hidden_size
+    recurrent_block_ratio: usize = 2,    // 1 attention per N blocks
     tie_word_embeddings: bool = true,
     pad_token_id: i64 = 0,
     bos_token_id: i64 = 2,
@@ -108,8 +108,8 @@ pub struct GriffinAttention {
 /// Griffin Real-Gated Linear Recurrent Unit (RG-LRU)
 pub struct GriffinRecurrent {
     // Linear projections
-    linear_x: Tensor,    // [hidden_size, lru_width]
-    linear_y: Tensor,    // [hidden_size, lru_width]
+    linear_x: Tensor, // [hidden_size, lru_width]
+    linear_y: Tensor, // [hidden_size, lru_width]
 
     // Recurrence parameters
     a_param: Tensor,     // [lru_width] - learnable decay parameter
@@ -141,13 +141,21 @@ impl Model for RecurrentGemmaModelV2 {
     fn new(config: RecurrentGemmaConfig) -> Result<Self> {
         let device = Device::CPU;
 
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             embed_tokens.clone()
         } else {
-            ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?
+            ops_fn::zeros(
+                &[config.hidden_size, config.vocab_size],
+                DataType::Float32,
+                &device,
+            )?
         };
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
@@ -202,7 +210,8 @@ impl Model for RecurrentGemmaModelV2 {
                     hidden_states = layer.forward(&hidden_states)?;
                 }
 
-                hidden_states = ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
+                hidden_states =
+                    ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
 
                 let logits = if self.config.tie_word_embeddings {
                     let embed_t = ops_fn::transpose(&self.embed_tokens)?;
@@ -235,7 +244,11 @@ impl Model for RecurrentGemmaModelV2 {
         for i in 0..self.config.num_hidden_layers {
             if self.config.is_recurrent_layer(i) {
                 layer_states.push(Some(RecurrentGemmaState {
-                    lru_state: ops_fn::zeros(&[batch_size, lru_width], DataType::Float32, &self.device)?,
+                    lru_state: ops_fn::zeros(
+                        &[batch_size, lru_width],
+                        DataType::Float32,
+                        &self.device,
+                    )?,
                     conv_state: None,
                 }));
             } else {
@@ -247,7 +260,7 @@ impl Model for RecurrentGemmaModelV2 {
         let input_ids = Tensor::from_i64_slice(
             &tokens.iter().map(|&t| t as i64).collect::<Vec<_>>(),
             &[1, tokens.len()],
-            &self.device
+            &self.device,
         )?;
         let inputs = ModelInputs::text(input_ids);
         let _ = self.forward(&inputs)?;
@@ -282,7 +295,10 @@ impl Model for RecurrentGemmaModelV2 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_val).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_val).exp() / exp_sum)
+                    .collect();
 
                 let mut rng = rand::thread_rng();
                 let random_val: f32 = rng.gen();
@@ -298,7 +314,8 @@ impl Model for RecurrentGemmaModelV2 {
                 }
                 sampled
             } else {
-                logits_vec.iter()
+                logits_vec
+                    .iter()
                     .enumerate()
                     .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
                     .map(|(idx, _)| idx as u32)
@@ -315,19 +332,20 @@ impl Model for RecurrentGemmaModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = (
-            self.config.vocab_size * self.config.hidden_size +
-            self.config.num_hidden_layers * (
-                4 * self.config.hidden_size * self.config.hidden_size +
-                3 * self.config.hidden_size * self.config.intermediate_size
-            )
-        ) * 4;
+        let param_size = (self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (4 * self.config.hidden_size * self.config.hidden_size
+                    + 3 * self.config.hidden_size * self.config.intermediate_size))
+            * 4;
 
         let lru_width = self.config.effective_lru_width();
-        let num_recurrent = self.config.num_hidden_layers * (self.config.recurrent_block_ratio - 1) / self.config.recurrent_block_ratio;
+        let num_recurrent = self.config.num_hidden_layers * (self.config.recurrent_block_ratio - 1)
+            / self.config.recurrent_block_ratio;
         let state_size = num_recurrent * lru_width * 4;
 
         MemoryRequirements {
@@ -363,9 +381,12 @@ impl RecurrentGemmaLayer {
         let mlp = GriffinMLP::new(config, device)?;
 
         let input_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let pre_feedforward_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_attention_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_feedforward_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let pre_feedforward_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_attention_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_feedforward_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         Ok(Self {
             layer_type,
@@ -382,7 +403,11 @@ impl RecurrentGemmaLayer {
         let residual = hidden_states.clone();
 
         // Pre-norm for temporal block
-        let normed = ops_fn::rms_norm(hidden_states, &self.input_layernorm, self.config.rms_norm_eps)?;
+        let normed = ops_fn::rms_norm(
+            hidden_states,
+            &self.input_layernorm,
+            self.config.rms_norm_eps,
+        )?;
 
         // Apply temporal mixing (attention or recurrent)
         let temporal_out = match &self.layer_type {
@@ -391,36 +416,70 @@ impl RecurrentGemmaLayer {
         };
 
         // Post-norm and residual
-        let temporal_out = ops_fn::rms_norm(&temporal_out, &self.post_attention_layernorm, self.config.rms_norm_eps)?;
+        let temporal_out = ops_fn::rms_norm(
+            &temporal_out,
+            &self.post_attention_layernorm,
+            self.config.rms_norm_eps,
+        )?;
         let hidden_states = ops_fn::add(&residual, &temporal_out)?;
 
         // MLP block
         let residual = hidden_states.clone();
-        let normed = ops_fn::rms_norm(&hidden_states, &self.pre_feedforward_layernorm, self.config.rms_norm_eps)?;
+        let normed = ops_fn::rms_norm(
+            &hidden_states,
+            &self.pre_feedforward_layernorm,
+            self.config.rms_norm_eps,
+        )?;
         let mlp_out = self.mlp.forward(&normed)?;
-        let mlp_out = ops_fn::rms_norm(&mlp_out, &self.post_feedforward_layernorm, self.config.rms_norm_eps)?;
+        let mlp_out = ops_fn::rms_norm(
+            &mlp_out,
+            &self.post_feedforward_layernorm,
+            self.config.rms_norm_eps,
+        )?;
 
         ops_fn::add(&residual, &mlp_out)
     }
 
-    fn forward_with_state(&self, hidden_states: &Tensor, state: Option<&mut RecurrentGemmaState>) -> Result<Tensor> {
+    fn forward_with_state(
+        &self,
+        hidden_states: &Tensor,
+        state: Option<&mut RecurrentGemmaState>,
+    ) -> Result<Tensor> {
         let residual = hidden_states.clone();
 
-        let normed = ops_fn::rms_norm(hidden_states, &self.input_layernorm, self.config.rms_norm_eps)?;
+        let normed = ops_fn::rms_norm(
+            hidden_states,
+            &self.input_layernorm,
+            self.config.rms_norm_eps,
+        )?;
 
         let temporal_out = match (&self.layer_type, state) {
             (RecurrentGemmaLayerType::Attention(attn), _) => attn.forward(&normed)?,
-            (RecurrentGemmaLayerType::Recurrent(rec), Some(s)) => rec.forward_with_state(&normed, s)?,
+            (RecurrentGemmaLayerType::Recurrent(rec), Some(s)) => {
+                rec.forward_with_state(&normed, s)?
+            }
             (RecurrentGemmaLayerType::Recurrent(rec), None) => rec.forward(&normed)?,
         };
 
-        let temporal_out = ops_fn::rms_norm(&temporal_out, &self.post_attention_layernorm, self.config.rms_norm_eps)?;
+        let temporal_out = ops_fn::rms_norm(
+            &temporal_out,
+            &self.post_attention_layernorm,
+            self.config.rms_norm_eps,
+        )?;
         let hidden_states = ops_fn::add(&residual, &temporal_out)?;
 
         let residual = hidden_states.clone();
-        let normed = ops_fn::rms_norm(&hidden_states, &self.pre_feedforward_layernorm, self.config.rms_norm_eps)?;
+        let normed = ops_fn::rms_norm(
+            &hidden_states,
+            &self.pre_feedforward_layernorm,
+            self.config.rms_norm_eps,
+        )?;
         let mlp_out = self.mlp.forward(&normed)?;
-        let mlp_out = ops_fn::rms_norm(&mlp_out, &self.post_feedforward_layernorm, self.config.rms_norm_eps)?;
+        let mlp_out = ops_fn::rms_norm(
+            &mlp_out,
+            &self.post_feedforward_layernorm,
+            self.config.rms_norm_eps,
+        )?;
 
         ops_fn::add(&residual, &mlp_out)
     }
@@ -473,10 +532,26 @@ impl GriffinAttention {
         let num_key_value_heads = config.num_key_value_heads;
         let head_dim = config.head_dim;
 
-        let q_proj = ops_fn::zeros(&[config.hidden_size, num_heads * head_dim], DataType::Float32, device)?;
-        let k_proj = ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let v_proj = ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let o_proj = ops_fn::zeros(&[num_heads * head_dim, config.hidden_size], DataType::Float32, device)?;
+        let q_proj = ops_fn::zeros(
+            &[config.hidden_size, num_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let k_proj = ops_fn::zeros(
+            &[config.hidden_size, num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let v_proj = ops_fn::zeros(
+            &[config.hidden_size, num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let o_proj = ops_fn::zeros(
+            &[num_heads * head_dim, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             q_proj,
@@ -520,11 +595,23 @@ impl GriffinAttention {
         let (k_expanded, v_expanded) = if num_groups > 1 {
             let k_rep = k_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -564,9 +651,11 @@ impl GriffinAttention {
         let attn_output = attention_weights.matmul(&v_cont)?;
 
         // Reshape back
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
         ops_fn::matmul(&attn_output, &self.o_proj)
@@ -635,7 +724,11 @@ impl GriffinRecurrent {
         let a = self.a_param.to_candle()?.neg()?.exp()?; // Decay factor
 
         // Process sequence
-        let mut h = candle_core::Tensor::zeros(&[batch_size, self.lru_width], candle_core::DType::F32, x_candle.device())?;
+        let mut h = candle_core::Tensor::zeros(
+            &[batch_size, self.lru_width],
+            candle_core::DType::F32,
+            x_candle.device(),
+        )?;
         let mut outputs = Vec::new();
 
         for t in 0..seq_len {
@@ -644,7 +737,9 @@ impl GriffinRecurrent {
 
             // h = a * h + (1 - a) * x
             let one_minus_a = candle_core::Tensor::ones_like(&a)?.sub(&a)?;
-            h = a.broadcast_mul(&h)?.add(&one_minus_a.broadcast_mul(&x_t)?)?;
+            h = a
+                .broadcast_mul(&h)?
+                .add(&one_minus_a.broadcast_mul(&x_t)?)?;
 
             // output = y * h (gating)
             let out_t = y_t.broadcast_mul(&h)?;
@@ -657,7 +752,11 @@ impl GriffinRecurrent {
         ops_fn::matmul(&output, &self.output_proj)
     }
 
-    fn forward_with_state(&self, hidden_states: &Tensor, state: &mut RecurrentGemmaState) -> Result<Tensor> {
+    fn forward_with_state(
+        &self,
+        hidden_states: &Tensor,
+        state: &mut RecurrentGemmaState,
+    ) -> Result<Tensor> {
         // hidden_states: [batch, 1, hidden_size] or [batch, hidden_size]
         let x_candle = hidden_states.to_candle()?;
         let x = if x_candle.dims().len() == 3 {
@@ -678,7 +777,9 @@ impl GriffinRecurrent {
         let one_minus_a = candle_core::Tensor::ones_like(&a)?.sub(&a)?;
 
         let h_prev = state.lru_state.to_candle()?;
-        let h_new = a.broadcast_mul(&h_prev)?.add(&one_minus_a.broadcast_mul(&x_proj)?)?;
+        let h_new = a
+            .broadcast_mul(&h_prev)?
+            .add(&one_minus_a.broadcast_mul(&x_proj)?)?;
 
         state.lru_state = Tensor::from_candle(h_new.clone());
 
@@ -731,11 +832,27 @@ impl GriffinRecurrent {
 
 impl GriffinMLP {
     fn new(config: &RecurrentGemmaConfig, device: &Device) -> Result<Self> {
-        let gate_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let up_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let down_proj = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
+        let gate_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let up_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let down_proj = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
-        Ok(Self { gate_proj, up_proj, down_proj })
+        Ok(Self {
+            gate_proj,
+            up_proj,
+            down_proj,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {

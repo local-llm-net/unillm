@@ -2,10 +2,10 @@
 //!
 //! Audio encoder with CNN feature extractor + transformer encoder
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(Wav2Vec2Config {
     vocab_size: usize = 32,
@@ -87,16 +87,33 @@ impl Model for Wav2Vec2ModelV2 {
 
         let feature_extractor = Wav2Vec2FeatureExtractor::new(&config, &device)?;
         let last_conv_dim = *config.conv_dim.last().unwrap_or(&512);
-        let feature_projection = ops_fn::zeros(&[last_conv_dim, config.hidden_size], DataType::Float32, &device)?;
+        let feature_projection = ops_fn::zeros(
+            &[last_conv_dim, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let encoder = Wav2Vec2Encoder::new(&config, &device)?;
-        let lm_head = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let lm_head = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
-        Ok(Self { config, device, feature_extractor, feature_projection, encoder, lm_head })
+        Ok(Self {
+            config,
+            device,
+            feature_extractor,
+            feature_projection,
+            encoder,
+            lm_head,
+        })
     }
 
     fn from_weights(config: Wav2Vec2Config, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("lm_head.weight") { model.lm_head = ops_fn::transpose(w)?; }
+        if let Some(w) = weights.get("lm_head.weight") {
+            model.lm_head = ops_fn::transpose(w)?;
+        }
         Ok(model)
     }
 
@@ -115,21 +132,35 @@ impl Model for Wav2Vec2ModelV2 {
                 // LM head
                 let logits = ops_fn::matmul(&hidden, &self.lm_head)?;
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: Some(hidden) })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: Some(hidden),
+                })
             }
             _ => Err(anyhow::anyhow!("Wav2Vec2 requires audio input")),
         }
     }
 
     fn generate(&self, _prompt: &str, _config: &GenerationConfig) -> Result<String> {
-        Err(anyhow::anyhow!("Wav2Vec2 is an encoder model, use forward() for transcription"))
+        Err(anyhow::anyhow!(
+            "Wav2Vec2 is an encoder model, use forward() for transcription"
+        ))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let p = (self.config.hidden_size * self.config.hidden_size * 4 * self.config.num_hidden_layers) * 4;
-        MemoryRequirements { gpu_memory: p, cpu_memory: p / 4, kv_cache_memory: 0, peak_memory: p * 2 }
+        let p =
+            (self.config.hidden_size * self.config.hidden_size * 4 * self.config.num_hidden_layers)
+                * 4;
+        MemoryRequirements {
+            gpu_memory: p,
+            cpu_memory: p / 4,
+            kv_cache_memory: 0,
+            peak_memory: p * 2,
+        }
     }
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
@@ -150,7 +181,14 @@ impl Wav2Vec2FeatureExtractor {
             let kernel_size = config.conv_kernel.get(i).copied().unwrap_or(3);
             let stride = config.conv_stride.get(i).copied().unwrap_or(1);
 
-            conv_layers.push(Wav2Vec2ConvLayer::new(in_channels, out_channels, kernel_size, stride, i == 0, device)?);
+            conv_layers.push(Wav2Vec2ConvLayer::new(
+                in_channels,
+                out_channels,
+                kernel_size,
+                stride,
+                i == 0,
+                device,
+            )?);
             in_channels = out_channels;
         }
 
@@ -172,8 +210,19 @@ impl Wav2Vec2FeatureExtractor {
 }
 
 impl Wav2Vec2ConvLayer {
-    fn new(in_channels: usize, out_channels: usize, kernel_size: usize, stride: usize, has_layer_norm: bool, device: &Device) -> Result<Self> {
-        let conv_weight = ops_fn::zeros(&[out_channels, in_channels, kernel_size], DataType::Float32, device)?;
+    fn new(
+        in_channels: usize,
+        out_channels: usize,
+        kernel_size: usize,
+        stride: usize,
+        has_layer_norm: bool,
+        device: &Device,
+    ) -> Result<Self> {
+        let conv_weight = ops_fn::zeros(
+            &[out_channels, in_channels, kernel_size],
+            DataType::Float32,
+            device,
+        )?;
         let conv_bias = Some(ops_fn::zeros(&[out_channels], DataType::Float32, device)?);
         let layer_norm = if has_layer_norm {
             Some(ops_fn::zeros(&[out_channels], DataType::Float32, device)?)
@@ -181,7 +230,15 @@ impl Wav2Vec2ConvLayer {
             None
         };
 
-        Ok(Self { conv_weight, conv_bias, layer_norm, in_channels, out_channels, kernel_size, stride })
+        Ok(Self {
+            conv_weight,
+            conv_bias,
+            layer_norm,
+            in_channels,
+            out_channels,
+            kernel_size,
+            stride,
+        })
     }
 
     fn forward(&self, input: &Tensor) -> Result<Tensor> {
@@ -216,10 +273,18 @@ impl Wav2Vec2Encoder {
             layers.push(Wav2Vec2EncoderLayer::new(config, device)?);
         }
 
-        let pos_conv_embed = ops_fn::zeros(&[config.hidden_size, config.hidden_size, 128], DataType::Float32, device)?;
+        let pos_conv_embed = ops_fn::zeros(
+            &[config.hidden_size, config.hidden_size, 128],
+            DataType::Float32,
+            device,
+        )?;
         let layer_norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
-        Ok(Self { layers, pos_conv_embed, layer_norm })
+        Ok(Self {
+            layers,
+            pos_conv_embed,
+            layer_norm,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -241,12 +306,36 @@ impl Wav2Vec2EncoderLayer {
         let head_dim = config.hidden_size / config.num_attention_heads;
 
         Ok(Self {
-            self_attn_q: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            self_attn_k: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            self_attn_v: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            self_attn_o: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
-            fc1: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            fc2: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            self_attn_q: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_k: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_v: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_o: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            fc1: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            fc2: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             layer_norm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
             final_layer_norm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
             num_heads: config.num_attention_heads,
@@ -262,19 +351,30 @@ impl Wav2Vec2EncoderLayer {
         let residual = hidden_states.clone();
         let hidden = ops_fn::layer_norm(hidden_states, &self.layer_norm, None, 1e-5)?;
 
-        let q = ops_fn::matmul(&hidden, &self.self_attn_q)?.to_candle()?
-            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = ops_fn::matmul(&hidden, &self.self_attn_k)?.to_candle()?
-            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = ops_fn::matmul(&hidden, &self.self_attn_v)?.to_candle()?
-            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = ops_fn::matmul(&hidden, &self.self_attn_q)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = ops_fn::matmul(&hidden, &self.self_attn_k)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = ops_fn::matmul(&hidden, &self.self_attn_v)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let scale = (self.head_dim as f32).powf(-0.5);
         let scores = (q.contiguous()?.matmul(&k.transpose(2, 3)?.contiguous()?)? * (scale as f64))?;
-        let attn = candle_nn::ops::softmax_last_dim(&scores)?.matmul(&v.contiguous()?)?
-            .transpose(1, 2)?.reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn = candle_nn::ops::softmax_last_dim(&scores)?
+            .matmul(&v.contiguous()?)?
+            .transpose(1, 2)?
+            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
 
-        let hidden = ops_fn::add(&residual, &ops_fn::matmul(&Tensor::from_candle(attn), &self.self_attn_o)?)?;
+        let hidden = ops_fn::add(
+            &residual,
+            &ops_fn::matmul(&Tensor::from_candle(attn), &self.self_attn_o)?,
+        )?;
 
         // FFN
         let residual = hidden.clone();

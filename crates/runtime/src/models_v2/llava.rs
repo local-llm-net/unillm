@@ -8,10 +8,10 @@
 //! - Multimodal Projector: Projects vision features to language model dimension (Linear or MLP)
 //! - Language Model: LLaMA-style decoder with RoPE, GQA, and SwiGLU MLP
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 // ============================================================================
 // Configuration
@@ -93,10 +93,10 @@ impl LLaVAConfig {
 
 /// CLIP-style Vision Embeddings
 pub struct LLaVAVisionEmbeddings {
-    patch_embedding_weight: Tensor,  // Conv2d kernel: [hidden, channels, patch, patch]
-    patch_embedding_bias: Tensor,    // Conv2d bias: [hidden]
-    class_embedding: Tensor,         // [hidden]
-    position_embedding: Tensor,      // [num_positions, hidden]
+    patch_embedding_weight: Tensor, // Conv2d kernel: [hidden, channels, patch, patch]
+    patch_embedding_bias: Tensor,   // Conv2d bias: [hidden]
+    class_embedding: Tensor,        // [hidden]
+    position_embedding: Tensor,     // [num_positions, hidden]
     config: LLaVAConfig,
 }
 
@@ -252,9 +252,11 @@ impl LLaVAVisionAttention {
         let attn_output = attention_weights.matmul(&v.contiguous()?)?;
 
         // Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, hidden]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -371,7 +373,8 @@ impl LLaVAVisionLayer {
         if let Some(w) = weights.get(&format!("{}.layer_norm2.weight", prefix)) {
             self.layer_norm2 = w.clone();
         }
-        self.self_attn.load_weights(weights, &format!("{}.self_attn", prefix))?;
+        self.self_attn
+            .load_weights(weights, &format!("{}.self_attn", prefix))?;
         self.mlp.load_weights(weights, &format!("{}.mlp", prefix))?;
         Ok(())
     }
@@ -446,11 +449,7 @@ impl LLaVAVisionTower {
         Ok(Self {
             embeddings: LLaVAVisionEmbeddings::new(config, device)?,
             encoder: LLaVAVisionEncoder::new(config, device)?,
-            post_layernorm: ops_fn::zeros(
-                &[config.vision_hidden_size],
-                DataType::Float32,
-                device,
-            )?,
+            post_layernorm: ops_fn::zeros(&[config.vision_hidden_size], DataType::Float32, device)?,
             config: config.clone(),
         })
     }
@@ -460,10 +459,9 @@ impl LLaVAVisionTower {
         let hidden_states = self.embeddings.forward(pixel_values)?;
 
         // Encode through transformer layers (select layer for multimodal)
-        let hidden_states = self.encoder.forward(
-            &hidden_states,
-            self.config.mm_vision_select_layer,
-        )?;
+        let hidden_states = self
+            .encoder
+            .forward(&hidden_states, self.config.mm_vision_select_layer)?;
 
         // Post layer norm
         let hidden_states = ops_fn::layer_norm(
@@ -488,8 +486,10 @@ impl LLaVAVisionTower {
 
     fn load_weights(&mut self, weights: &ModelWeights) -> Result<()> {
         let prefix = "vision_tower.vision_model";
-        self.embeddings.load_weights(weights, &format!("{}.embeddings", prefix))?;
-        self.encoder.load_weights(weights, &format!("{}.encoder", prefix))?;
+        self.embeddings
+            .load_weights(weights, &format!("{}.embeddings", prefix))?;
+        self.encoder
+            .load_weights(weights, &format!("{}.encoder", prefix))?;
         if let Some(w) = weights.get(&format!("{}.post_layernorm.weight", prefix)) {
             self.post_layernorm = w.clone();
         }
@@ -567,9 +567,10 @@ impl LLaVAMultiModalProjector {
     fn forward(&self, vision_features: &Tensor) -> Result<Tensor> {
         match self.projector_type.as_str() {
             "linear" => {
-                let linear = self.linear.as_ref().ok_or_else(|| {
-                    anyhow::anyhow!("Linear projector not initialized")
-                })?;
+                let linear = self
+                    .linear
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("Linear projector not initialized"))?;
                 let output = ops_fn::matmul(vision_features, linear)?;
                 if let Some(ref bias) = self.linear_bias {
                     ops_fn::add(&output, bias)
@@ -578,12 +579,14 @@ impl LLaVAMultiModalProjector {
                 }
             }
             "mlp2x_gelu" => {
-                let fc1 = self.mlp_fc1.as_ref().ok_or_else(|| {
-                    anyhow::anyhow!("MLP fc1 not initialized")
-                })?;
-                let fc2 = self.mlp_fc2.as_ref().ok_or_else(|| {
-                    anyhow::anyhow!("MLP fc2 not initialized")
-                })?;
+                let fc1 = self
+                    .mlp_fc1
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("MLP fc1 not initialized"))?;
+                let fc2 = self
+                    .mlp_fc2
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("MLP fc2 not initialized"))?;
 
                 // First layer with GELU
                 let mut hidden = ops_fn::matmul(vision_features, fc1)?;
@@ -741,13 +744,8 @@ impl LLaVALanguageAttention {
             .transpose(1, 2)?;
 
         // Apply RoPE to Q and K
-        let (q_with_rope, k_with_rope) = apply_rope(
-            &q_reshaped,
-            &k_reshaped,
-            seq_len,
-            self.head_dim,
-            rope_theta,
-        )?;
+        let (q_with_rope, k_with_rope) =
+            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
 
         // Handle GQA - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
@@ -802,9 +800,11 @@ impl LLaVALanguageAttention {
         let attn_output = attention_weights.matmul(&v_expanded.contiguous()?)?;
 
         // Reshape back
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -1015,12 +1015,8 @@ impl LLaVALanguageModel {
         }
 
         // Final norm
-        hidden_states = ops_fn::layer_norm(
-            &hidden_states,
-            &self.norm,
-            None,
-            self.config.rms_norm_eps,
-        )?;
+        hidden_states =
+            ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
 
         // LM head
         ops_fn::matmul(&hidden_states, &self.lm_head)
@@ -1175,11 +1171,8 @@ impl Model for LLaVAModelV2 {
                     let text_embeds = self.language_model.embed(input_ids)?;
 
                     // Merge multimodal inputs
-                    let merged_embeds = self.merge_multimodal_inputs(
-                        input_ids,
-                        &text_embeds,
-                        &image_features,
-                    )?;
+                    let merged_embeds =
+                        self.merge_multimodal_inputs(input_ids, &text_embeds, &image_features)?;
 
                     // Forward through language model
                     let logits = self.language_model.forward(&merged_embeds)?;
@@ -1213,7 +1206,9 @@ impl Model for LLaVAModelV2 {
                     pooled: None,
                 })
             }
-            _ => Err(anyhow::anyhow!("LLaVA expects text, image, or multimodal input")),
+            _ => Err(anyhow::anyhow!(
+                "LLaVA expects text, image, or multimodal input"
+            )),
         }
     }
 
@@ -1228,7 +1223,8 @@ impl Model for LLaVAModelV2 {
         // Generation loop
         for _ in 0..config.max_new_tokens {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -1260,10 +1256,7 @@ impl Model for LLaVAModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec
-                    .iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
                 let probs: Vec<f32> = scaled
@@ -1422,17 +1415,15 @@ impl LLaVAModelV2 {
 
         for _ in 0..config.max_new_tokens {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             // Get text embeddings
             let text_embeds = self.language_model.embed(&input_tensor)?;
 
             // Merge with image features
-            let merged_embeds = self.merge_multimodal_inputs(
-                &input_tensor,
-                &text_embeds,
-                &image_features,
-            )?;
+            let merged_embeds =
+                self.merge_multimodal_inputs(&input_tensor, &text_embeds, &image_features)?;
 
             // Forward through language model
             let logits = self.language_model.forward(&merged_embeds)?;
@@ -1454,10 +1445,7 @@ impl LLaVAModelV2 {
             let logits_vec: Vec<f32> = last_logits.to_vec1()?;
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
-                let scaled: Vec<f32> = logits_vec
-                    .iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
                 let probs: Vec<f32> = scaled

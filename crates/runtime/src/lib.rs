@@ -64,14 +64,19 @@ pub mod service;
 
 // === RE-EXPORTS ===
 
-pub use tensor_core::{Tensor, Device, DataType};
-pub use model_core::{Model, ModelInputs, ModelOutputs, GenerationConfig, MemoryRequirements, ModelWeights, ModelRunner, GenerationMetrics, ModelError, ModelResult, ModelFeature, NormalizationType, PositionEmbeddingType, ModelPrecision, GenerationStats, KvCacheProvider, ModelExecutor, ExecutionResult, ExecutionContext};
-pub use weight_loader_core::{WeightLoader};
 pub use kv_cache::{KVCache, LayerKVCache};
-pub use precompute::{RoPECache, CausalMaskCache, SlidingWindowMaskCache};
+pub use model_core::{
+    ExecutionContext, ExecutionResult, GenerationConfig, GenerationMetrics, GenerationStats,
+    KvCacheProvider, MemoryRequirements, Model, ModelError, ModelExecutor, ModelFeature,
+    ModelInputs, ModelOutputs, ModelPrecision, ModelResult, ModelRunner, ModelWeights,
+    NormalizationType, PositionEmbeddingType,
+};
+pub use precompute::{CausalMaskCache, RoPECache, SlidingWindowMaskCache};
+pub use tensor_core::{DataType, Device, Tensor};
+pub use weight_loader_core::WeightLoader;
 
 #[cfg(feature = "simd")]
-pub use simd::{get_simd_backend, init_simd_backend, cpu_features, SimdBackend};
+pub use simd::{cpu_features, get_simd_backend, init_simd_backend, SimdBackend};
 
 /// Main runtime instance
 pub struct Runtime {
@@ -81,9 +86,7 @@ pub struct Runtime {
 impl Runtime {
     /// Create a new runtime instance
     pub fn new() -> Self {
-        Self {
-            _placeholder: (),
-        }
+        Self { _placeholder: () }
     }
 }
 

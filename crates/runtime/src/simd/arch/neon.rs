@@ -8,7 +8,9 @@
 //! - Use NEON intrinsics for vectorized operations
 //! - Optimized for ARM's memory hierarchy
 
-use crate::simd::quant::{QuantizedTensor, QuantType, Q4_0Block, Q4_KBlock, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE};
+use crate::simd::quant::{
+    Q4_0Block, Q4_KBlock, QuantType, QuantizedTensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE,
+};
 use crate::simd::{CpuFeatures, SimdBackend};
 
 /// ARM NEON backend
@@ -328,7 +330,9 @@ mod neon_impl {
     #[target_feature(enable = "neon")]
     pub unsafe fn softmax_neon(x: &[f32], out: &mut [f32]) {
         let n = x.len();
-        if n == 0 { return; }
+        if n == 0 {
+            return;
+        }
 
         // Find max
         let chunks = n / 4;
@@ -576,7 +580,9 @@ impl SimdBackend for NeonBackend {
 
     fn rms_norm(&self, x: &[f32], weight: &[f32], eps: f32, out: &mut [f32]) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::rms_norm_neon(x, weight, eps, out) }
+        unsafe {
+            neon_impl::rms_norm_neon(x, weight, eps, out)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.rms_norm(x, weight, eps, out)
@@ -596,7 +602,9 @@ impl SimdBackend for NeonBackend {
 
     fn fused_swiglu(&self, gate: &[f32], up: &[f32], out: &mut [f32]) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::fused_swiglu_neon(gate, up, out) }
+        unsafe {
+            neon_impl::fused_swiglu_neon(gate, up, out)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.fused_swiglu(gate, up, out)
@@ -612,7 +620,9 @@ impl SimdBackend for NeonBackend {
         num_heads: usize,
     ) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::apply_rope_neon(q, k, cos, sin, head_dim, num_heads) }
+        unsafe {
+            neon_impl::apply_rope_neon(q, k, cos, sin, head_dim, num_heads)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.apply_rope(q, k, cos, sin, head_dim, num_heads)
@@ -620,7 +630,9 @@ impl SimdBackend for NeonBackend {
 
     fn softmax(&self, x: &[f32], out: &mut [f32]) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::softmax_neon(x, out) }
+        unsafe {
+            neon_impl::softmax_neon(x, out)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.softmax(x, out)
@@ -640,7 +652,9 @@ impl SimdBackend for NeonBackend {
 
     fn silu(&self, x: &[f32], out: &mut [f32]) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::silu_neon(x, out) }
+        unsafe {
+            neon_impl::silu_neon(x, out)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.silu(x, out)
@@ -648,7 +662,9 @@ impl SimdBackend for NeonBackend {
 
     fn mul(&self, a: &[f32], b: &[f32], out: &mut [f32]) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::mul_neon(a, b, out) }
+        unsafe {
+            neon_impl::mul_neon(a, b, out)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.mul(a, b, out)
@@ -656,7 +672,9 @@ impl SimdBackend for NeonBackend {
 
     fn add(&self, a: &[f32], b: &[f32], out: &mut [f32]) {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::add_neon(a, b, out) }
+        unsafe {
+            neon_impl::add_neon(a, b, out)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.add(a, b, out)
@@ -664,7 +682,9 @@ impl SimdBackend for NeonBackend {
 
     fn dot(&self, a: &[f32], b: &[f32]) -> f32 {
         #[cfg(target_arch = "aarch64")]
-        unsafe { neon_impl::dot_neon(a, b) }
+        unsafe {
+            neon_impl::dot_neon(a, b)
+        }
 
         #[cfg(not(target_arch = "aarch64"))]
         super::scalar::ScalarBackend.dot(a, b)
@@ -691,7 +711,11 @@ mod tests {
         let backend = NeonBackend::new();
         let result = backend.dot(&a, &b);
 
-        assert!((result - 36.0).abs() < 1e-5, "Expected 36.0, got {}", result);
+        assert!(
+            (result - 36.0).abs() < 1e-5,
+            "Expected 36.0, got {}",
+            result
+        );
     }
 
     #[test]

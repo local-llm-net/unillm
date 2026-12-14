@@ -12,8 +12,8 @@
 //! - RoPE: LLaMA, Qwen, Gemma, Mistral, Phi, DeepSeek, etc.
 //! - Causal mask: All autoregressive decoder models
 
+use crate::tensor_core::{DataType, Device, Tensor};
 use anyhow::Result;
-use crate::tensor_core::{Tensor, Device, DataType};
 
 /// Precomputed RoPE (Rotary Position Embedding) frequencies
 ///
@@ -242,7 +242,11 @@ impl SlidingWindowMaskCache {
 
         for i in 0..max_seq_len {
             // Can attend to positions from max(0, i - window_size + 1) to i
-            let start = if i >= window_size { i - window_size + 1 } else { 0 };
+            let start = if i >= window_size {
+                i - window_size + 1
+            } else {
+                0
+            };
             for j in start..=i {
                 mask_data[i * max_seq_len + j] = 0.0;
             }

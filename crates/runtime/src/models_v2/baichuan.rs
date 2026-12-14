@@ -8,10 +8,10 @@
 //! - ALiBi (Attention with Linear Biases) instead of RoPE
 //! - Standard transformer structure otherwise
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Baichuan model configuration using the model_config macro
 model_config!(BaichuanConfig {
@@ -101,14 +101,10 @@ impl Model for BaichuanModelV2 {
         let embed_tokens = ops_fn::zeros(
             &[config.vocab_size, config.hidden_size],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
-        let norm = ops_fn::zeros(
-            &[config.hidden_size],
-            DataType::Float32,
-            &device
-        )?;
+        let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             embed_tokens.clone()
@@ -116,7 +112,7 @@ impl Model for BaichuanModelV2 {
             ops_fn::zeros(
                 &[config.hidden_size, config.vocab_size],
                 DataType::Float32,
-                &device
+                &device,
             )?
         };
 
@@ -164,7 +160,11 @@ impl Model for BaichuanModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Text { input_ids, attention_mask, .. } => {
+            ModelInputs::Text {
+                input_ids,
+                attention_mask,
+                ..
+            } => {
                 // 1. Token embedding
                 let mut hidden_states = ops_fn::embedding(input_ids, &self.embed_tokens)?;
 
@@ -174,7 +174,8 @@ impl Model for BaichuanModelV2 {
                 }
 
                 // 3. Final layer norm
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
+                hidden_states =
+                    ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
 
                 // 4. Language modeling head
                 let logits = ops_fn::matmul(&hidden_states, &self.lm_head)?;
@@ -193,7 +194,9 @@ impl Model for BaichuanModelV2 {
                 };
                 self.forward(&text_inputs)
             }
-            _ => Err(anyhow::anyhow!("Baichuan model only supports text and multimodal inputs")),
+            _ => Err(anyhow::anyhow!(
+                "Baichuan model only supports text and multimodal inputs"
+            )),
         }
     }
 
@@ -209,7 +212,8 @@ impl Model for BaichuanModelV2 {
         for _ in 0..config.max_new_tokens {
             // Create input tensor from current tokens
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -239,9 +243,7 @@ impl Model for BaichuanModelV2 {
                     .squeeze(0)?
             } else {
                 let seq_len = shape[0];
-                logits_candle
-                    .narrow(0, seq_len - 1, 1)?
-                    .squeeze(0)?
+                logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
             };
 
             // Convert to probabilities and sample
@@ -249,14 +251,13 @@ impl Model for BaichuanModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 // Softmax
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -314,9 +315,11 @@ impl Model for BaichuanModelV2 {
                         );
 
         let param_bytes = param_size * 4; // float32
-        let kv_cache_bytes = 2 * self.config.num_hidden_layers *
-                           self.config.max_position_embeddings *
-                           self.config.hidden_size * 4; // K and V caches
+        let kv_cache_bytes = 2
+            * self.config.num_hidden_layers
+            * self.config.max_position_embeddings
+            * self.config.hidden_size
+            * 4; // K and V caches
 
         MemoryRequirements {
             gpu_memory: param_bytes,
@@ -347,7 +350,8 @@ impl BaichuanLayer {
         let mlp = BaichuanMLP::new(config, device)?;
 
         let input_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_attention_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_attention_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         Ok(Self {
             self_attn,
@@ -368,7 +372,8 @@ impl BaichuanLayer {
         let hidden_states = ops_fn::add(hidden_states, &attn_output)?;
 
         // 4. Pre-MLP layer norm
-        let normed = ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-6)?;
+        let normed =
+            ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-6)?;
 
         // 5. MLP
         let mlp_output = self.mlp.forward(&normed)?;
@@ -479,11 +484,7 @@ fn build_alibi_bias(
     }
 
     // Shape: [num_heads, seq_len, seq_len]
-    let bias = candle_core::Tensor::from_vec(
-        bias_data,
-        &[num_heads, seq_len, seq_len],
-        device
-    )?;
+    let bias = candle_core::Tensor::from_vec(bias_data, &[num_heads, seq_len, seq_len], device)?;
 
     // Expand to [1, num_heads, seq_len, seq_len] for broadcasting
     Ok(bias.unsqueeze(0)?)
@@ -502,13 +503,13 @@ impl BaichuanAttention {
         let w_pack = ops_fn::zeros(
             &[config.hidden_size, total_q_size + 2 * total_kv_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         let o_proj = ops_fn::zeros(
             &[num_heads * head_dim, config.hidden_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self {
@@ -567,11 +568,23 @@ impl BaichuanAttention {
             // [batch, kv_heads, seq, head_dim] -> [batch, num_heads, seq, head_dim]
             let k_rep = k_reshaped
                 .unsqueeze(2)? // [batch, kv_heads, 1, seq, head_dim]
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -642,9 +655,21 @@ impl BaichuanAttention {
 
 impl BaichuanMLP {
     fn new(config: &BaichuanConfig, device: &Device) -> Result<Self> {
-        let gate_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let up_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let down_proj = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
+        let gate_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let up_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let down_proj = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             gate_proj,
@@ -663,7 +688,12 @@ impl BaichuanMLP {
         let gate_activated = match self.hidden_act.as_str() {
             "silu" | "swish" => ops_fn::silu(&gate_output)?,
             "gelu" => ops_fn::gelu(&gate_output)?,
-            _ => return Err(anyhow::anyhow!("Unsupported activation: {}", self.hidden_act)),
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Unsupported activation: {}",
+                    self.hidden_act
+                ))
+            }
         };
 
         // 3. Element-wise multiplication (gating)

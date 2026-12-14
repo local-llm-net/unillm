@@ -177,7 +177,11 @@ impl ChunkedPrefillManager {
 
             // Move to next chunk with overlap, but always advance
             let next_start = end_pos.saturating_sub(self.config.chunk_overlap);
-            start_pos = if next_start <= start_pos { end_pos } else { next_start };
+            start_pos = if next_start <= start_pos {
+                end_pos
+            } else {
+                next_start
+            };
             chunk_priority += 1;
         }
 

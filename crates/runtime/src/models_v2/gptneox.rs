@@ -5,10 +5,10 @@
 //! - Parallel attention + MLP
 //! - Pre-norm layer normalization
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(GPTNeoXConfig {
     vocab_size: usize = 50432,
@@ -83,24 +83,47 @@ impl Model for GPTNeoXModelV2 {
 
     fn new(config: GPTNeoXConfig) -> Result<Self> {
         let device = Device::CPU;
-        let embed_in = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embed_in = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let final_layer_norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let embed_out = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let embed_out = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for _ in 0..config.num_hidden_layers {
             layers.push(GPTNeoXLayer::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, embed_in, layers, final_layer_norm, embed_out })
+        Ok(Self {
+            config,
+            device,
+            embed_in,
+            layers,
+            final_layer_norm,
+            embed_out,
+        })
     }
 
     fn from_weights(config: GPTNeoXConfig, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("gpt_neox.embed_in.weight") { model.embed_in = w.clone(); }
-        if let Some(w) = weights.get("gpt_neox.final_layer_norm.weight") { model.final_layer_norm = w.clone(); }
-        if let Some(w) = weights.get("embed_out.weight") { model.embed_out = ops_fn::transpose(w)?; }
-        for (i, layer) in model.layers.iter_mut().enumerate() { layer.load_weights(&weights, i)?; }
+        if let Some(w) = weights.get("gpt_neox.embed_in.weight") {
+            model.embed_in = w.clone();
+        }
+        if let Some(w) = weights.get("gpt_neox.final_layer_norm.weight") {
+            model.final_layer_norm = w.clone();
+        }
+        if let Some(w) = weights.get("embed_out.weight") {
+            model.embed_out = ops_fn::transpose(w)?;
+        }
+        for (i, layer) in model.layers.iter_mut().enumerate() {
+            layer.load_weights(&weights, i)?;
+        }
         Ok(model)
     }
 
@@ -111,9 +134,17 @@ impl Model for GPTNeoXModelV2 {
                 for layer in &self.layers {
                     hidden_states = layer.forward(&hidden_states, self.config.rope_theta)?;
                 }
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.final_layer_norm, None, self.config.layer_norm_eps)?;
+                hidden_states = ops_fn::layer_norm(
+                    &hidden_states,
+                    &self.final_layer_norm,
+                    None,
+                    self.config.layer_norm_eps,
+                )?;
                 let logits = ops_fn::matmul(&hidden_states, &self.embed_out)?;
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("GPT-NeoX only supports text inputs")),
         }
@@ -130,41 +161,77 @@ impl Model for GPTNeoXModelV2 {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
             let input = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
             let outputs = self.forward(&ModelInputs::text(input))?;
-            let logits = match outputs { ModelOutputs::Logits { logits, .. } => logits, _ => return Err(anyhow::anyhow!("Expected logits")) };
+            let logits = match outputs {
+                ModelOutputs::Logits { logits, .. } => logits,
+                _ => return Err(anyhow::anyhow!("Expected logits")),
+            };
             let logits_candle = logits.to_candle()?;
-            let last = logits_candle.narrow(1, logits_candle.dims()[1] - 1, 1)?.squeeze(1)?.squeeze(0)?;
+            let last = logits_candle
+                .narrow(1, logits_candle.dims()[1] - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?;
             let logits_vec: Vec<f32> = last.to_vec1()?;
 
             let next = if config.do_sample && config.temperature > 0.0 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_v = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_v).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_v).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_v).exp() / exp_sum)
+                    .collect();
                 let mut rng = rand::thread_rng();
                 let r: f32 = rng.gen();
                 let mut cum = 0.0;
                 let mut s = 0u32;
-                for (i, &p) in probs.iter().enumerate() { cum += p; if r <= cum { s = i as u32; break; } }
+                for (i, &p) in probs.iter().enumerate() {
+                    cum += p;
+                    if r <= cum {
+                        s = i as u32;
+                        break;
+                    }
+                }
                 s
             } else {
-                logits_vec.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i as u32).unwrap_or(0)
+                logits_vec
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(0)
             };
-            if next == config.eos_token_id { break; }
+            if next == config.eos_token_id {
+                break;
+            }
             tokens.push(next);
         }
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
     fn memory_requirements(&self) -> MemoryRequirements {
-        let p = self.config.vocab_size * self.config.hidden_size + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
-        MemoryRequirements { gpu_memory: p * 4, cpu_memory: p, kv_cache_memory: 2 * self.config.num_hidden_layers * self.config.max_position_embeddings * self.config.hidden_size * 4, peak_memory: p * 5 }
+        let p = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
+        MemoryRequirements {
+            gpu_memory: p * 4,
+            cpu_memory: p,
+            kv_cache_memory: 2
+                * self.config.num_hidden_layers
+                * self.config.max_position_embeddings
+                * self.config.hidden_size
+                * 4,
+            peak_memory: p * 5,
+        }
     }
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.embed_in = self.embed_in.to_device(device)?;
         self.final_layer_norm = self.final_layer_norm.to_device(device)?;
         self.embed_out = self.embed_out.to_device(device)?;
-        for l in &mut self.layers { l.to_device(device)?; }
+        for l in &mut self.layers {
+            l.to_device(device)?;
+        }
         self.device = device.clone();
         Ok(())
     }
@@ -176,7 +243,11 @@ impl GPTNeoXLayer {
             attention: GPTNeoXAttention::new(config, device)?,
             mlp: GPTNeoXMLP::new(config, device)?,
             input_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
-            post_attention_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
+            post_attention_layernorm: ops_fn::zeros(
+                &[config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             use_parallel_residual: config.use_parallel_residual,
         })
     }
@@ -186,7 +257,8 @@ impl GPTNeoXLayer {
         let attn_out = self.attention.forward(&ln1, rope_theta)?;
 
         if self.use_parallel_residual {
-            let ln2 = ops_fn::layer_norm(hidden_states, &self.post_attention_layernorm, None, 1e-5)?;
+            let ln2 =
+                ops_fn::layer_norm(hidden_states, &self.post_attention_layernorm, None, 1e-5)?;
             let mlp_out = self.mlp.forward(&ln2)?;
             let combined = ops_fn::add(&attn_out, &mlp_out)?;
             ops_fn::add(hidden_states, &combined)
@@ -200,12 +272,24 @@ impl GPTNeoXLayer {
 
     fn load_weights(&mut self, weights: &ModelWeights, idx: usize) -> Result<()> {
         let p = format!("gpt_neox.layers.{}", idx);
-        if let Some(w) = weights.get(&format!("{}.attention.query_key_value.weight", p)) { self.attention.query_key_value = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.attention.dense.weight", p)) { self.attention.dense = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.mlp.dense_h_to_4h.weight", p)) { self.mlp.dense_h_to_4h = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.mlp.dense_4h_to_h.weight", p)) { self.mlp.dense_4h_to_h = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.input_layernorm.weight", p)) { self.input_layernorm = w.clone(); }
-        if let Some(w) = weights.get(&format!("{}.post_attention_layernorm.weight", p)) { self.post_attention_layernorm = w.clone(); }
+        if let Some(w) = weights.get(&format!("{}.attention.query_key_value.weight", p)) {
+            self.attention.query_key_value = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.attention.dense.weight", p)) {
+            self.attention.dense = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.mlp.dense_h_to_4h.weight", p)) {
+            self.mlp.dense_h_to_4h = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.mlp.dense_4h_to_h.weight", p)) {
+            self.mlp.dense_4h_to_h = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.input_layernorm.weight", p)) {
+            self.input_layernorm = w.clone();
+        }
+        if let Some(w) = weights.get(&format!("{}.post_attention_layernorm.weight", p)) {
+            self.post_attention_layernorm = w.clone();
+        }
         Ok(())
     }
 
@@ -223,8 +307,16 @@ impl GPTNeoXAttention {
         let head_dim = config.hidden_size / config.num_attention_heads;
         let rotary_dim = (head_dim as f32 * config.rotary_pct) as usize;
         Ok(Self {
-            query_key_value: ops_fn::zeros(&[config.hidden_size, 3 * config.hidden_size], DataType::Float32, device)?,
-            dense: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
+            query_key_value: ops_fn::zeros(
+                &[config.hidden_size, 3 * config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            dense: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             head_dim,
             rotary_dim,
@@ -237,9 +329,18 @@ impl GPTNeoXAttention {
         let (batch, seq_len, hidden_size) = (shape[0], shape[1], shape[2]);
 
         let qkv = ops_fn::matmul(hidden_states, &self.query_key_value)?.to_candle()?;
-        let q = qkv.narrow(2, 0, hidden_size)?.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = qkv.narrow(2, hidden_size, hidden_size)?.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = qkv.narrow(2, 2 * hidden_size, hidden_size)?.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = qkv
+            .narrow(2, 0, hidden_size)?
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = qkv
+            .narrow(2, hidden_size, hidden_size)?
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = qkv
+            .narrow(2, 2 * hidden_size, hidden_size)?
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let (q, k) = apply_partial_rope(&q, &k, seq_len, self.rotary_dim, rope_theta)?;
 
@@ -249,12 +350,18 @@ impl GPTNeoXAttention {
         let device = scores.device();
         let mask = {
             let mut m = vec![0.0f32; seq_len * seq_len];
-            for i in 0..seq_len { for j in (i+1)..seq_len { m[i*seq_len+j] = f32::NEG_INFINITY; } }
+            for i in 0..seq_len {
+                for j in (i + 1)..seq_len {
+                    m[i * seq_len + j] = f32::NEG_INFINITY;
+                }
+            }
             candle_core::Tensor::from_vec(m, &[1, 1, seq_len, seq_len], device)?
         };
         let v = v.contiguous()?;
         let attn = candle_nn::ops::softmax_last_dim(&scores.broadcast_add(&mask)?)?.matmul(&v)?;
-        let out = attn.transpose(1, 2)?.reshape(&[batch, seq_len, hidden_size])?;
+        let out = attn
+            .transpose(1, 2)?
+            .reshape(&[batch, seq_len, hidden_size])?;
         ops_fn::matmul(&Tensor::from_candle(out), &self.dense)
     }
 
@@ -265,13 +372,25 @@ impl GPTNeoXAttention {
     }
 }
 
-fn apply_partial_rope(q: &candle_core::Tensor, k: &candle_core::Tensor, seq_len: usize, rotary_dim: usize, rope_theta: f32) -> Result<(candle_core::Tensor, candle_core::Tensor)> {
+fn apply_partial_rope(
+    q: &candle_core::Tensor,
+    k: &candle_core::Tensor,
+    seq_len: usize,
+    rotary_dim: usize,
+    rope_theta: f32,
+) -> Result<(candle_core::Tensor, candle_core::Tensor)> {
     let device = q.device();
     let half = rotary_dim / 2;
-    let inv_freq: Vec<f32> = (0..half).map(|i| 1.0 / rope_theta.powf((2 * i) as f32 / rotary_dim as f32)).collect();
+    let inv_freq: Vec<f32> = (0..half)
+        .map(|i| 1.0 / rope_theta.powf((2 * i) as f32 / rotary_dim as f32))
+        .collect();
     let positions: Vec<f32> = (0..seq_len).map(|p| p as f32).collect();
     let mut angles = Vec::with_capacity(seq_len * half);
-    for pos in &positions { for freq in &inv_freq { angles.push(pos * freq); } }
+    for pos in &positions {
+        for freq in &inv_freq {
+            angles.push(pos * freq);
+        }
+    }
     let angles_t = candle_core::Tensor::from_vec(angles, &[seq_len, half], device)?;
     let cos = angles_t.cos()?.unsqueeze(0)?.unsqueeze(0)?;
     let sin = angles_t.sin()?.unsqueeze(0)?.unsqueeze(0)?;
@@ -286,7 +405,10 @@ fn apply_partial_rope(q: &candle_core::Tensor, k: &candle_core::Tensor, seq_len:
         let qr2 = (q1.broadcast_mul(&sin)? + q2.broadcast_mul(&cos)?)?;
         let kr1 = (k1.broadcast_mul(&cos)? - k2.broadcast_mul(&sin)?)?;
         let kr2 = (k1.broadcast_mul(&sin)? + k2.broadcast_mul(&cos)?)?;
-        Ok((candle_core::Tensor::cat(&[&qr1, &qr2], 3)?, candle_core::Tensor::cat(&[&kr1, &kr2], 3)?))
+        Ok((
+            candle_core::Tensor::cat(&[&qr1, &qr2], 3)?,
+            candle_core::Tensor::cat(&[&kr1, &kr2], 3)?,
+        ))
     } else {
         let q_rot = q.narrow(3, 0, rotary_dim)?;
         let q_pass = q.narrow(3, rotary_dim, head_dim - rotary_dim)?;
@@ -296,17 +418,40 @@ fn apply_partial_rope(q: &candle_core::Tensor, k: &candle_core::Tensor, seq_len:
         let q2 = q_rot.narrow(3, half, half)?;
         let k1 = k_rot.narrow(3, 0, half)?;
         let k2 = k_rot.narrow(3, half, half)?;
-        let qr = candle_core::Tensor::cat(&[&(q1.broadcast_mul(&cos)? - q2.broadcast_mul(&sin)?)?, &(q1.broadcast_mul(&sin)? + q2.broadcast_mul(&cos)?)?], 3)?;
-        let kr = candle_core::Tensor::cat(&[&(k1.broadcast_mul(&cos)? - k2.broadcast_mul(&sin)?)?, &(k1.broadcast_mul(&sin)? + k2.broadcast_mul(&cos)?)?], 3)?;
-        Ok((candle_core::Tensor::cat(&[&qr, &q_pass], 3)?, candle_core::Tensor::cat(&[&kr, &k_pass], 3)?))
+        let qr = candle_core::Tensor::cat(
+            &[
+                &(q1.broadcast_mul(&cos)? - q2.broadcast_mul(&sin)?)?,
+                &(q1.broadcast_mul(&sin)? + q2.broadcast_mul(&cos)?)?,
+            ],
+            3,
+        )?;
+        let kr = candle_core::Tensor::cat(
+            &[
+                &(k1.broadcast_mul(&cos)? - k2.broadcast_mul(&sin)?)?,
+                &(k1.broadcast_mul(&sin)? + k2.broadcast_mul(&cos)?)?,
+            ],
+            3,
+        )?;
+        Ok((
+            candle_core::Tensor::cat(&[&qr, &q_pass], 3)?,
+            candle_core::Tensor::cat(&[&kr, &k_pass], 3)?,
+        ))
     }
 }
 
 impl GPTNeoXMLP {
     fn new(config: &GPTNeoXConfig, device: &Device) -> Result<Self> {
         Ok(Self {
-            dense_h_to_4h: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            dense_4h_to_h: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            dense_h_to_4h: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            dense_4h_to_h: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
@@ -326,15 +471,35 @@ mod tests {
     use super::*;
     #[test]
     fn test_gptneox_creation() {
-        let config = GPTNeoXConfig { vocab_size: 1000, hidden_size: 128, intermediate_size: 512, num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 4, ..Default::default() };
+        let config = GPTNeoXConfig {
+            vocab_size: 1000,
+            hidden_size: 128,
+            intermediate_size: 512,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            ..Default::default()
+        };
         let model = GPTNeoXModelV2::new(config).unwrap();
         assert_eq!(model.config().vocab_size(), 1000);
     }
     #[test]
     fn test_gptneox_forward() {
-        let config = GPTNeoXConfig { vocab_size: 100, hidden_size: 64, intermediate_size: 256, num_hidden_layers: 1, num_attention_heads: 4, num_key_value_heads: 4, ..Default::default() };
+        let config = GPTNeoXConfig {
+            vocab_size: 100,
+            hidden_size: 64,
+            intermediate_size: 256,
+            num_hidden_layers: 1,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            ..Default::default()
+        };
         let model = GPTNeoXModelV2::new(config).unwrap();
-        let inputs = ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
-        match model.forward(&inputs).unwrap() { ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]), _ => panic!() }
+        let inputs =
+            ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
+        match model.forward(&inputs).unwrap() {
+            ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]),
+            _ => panic!(),
+        }
     }
 }

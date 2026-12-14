@@ -8,19 +8,19 @@
 //!
 //! Supports: RWKV-6 models
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// RWKV-6 model configuration
 model_config!(Rwkv6Config {
     vocab_size: usize = 65536,
     hidden_size: usize = 2048,
     num_hidden_layers: usize = 24,
-    intermediate_size: usize = 0,  // 0 = auto: hidden_size * 3.5
-    head_size: usize = 64,         // Size of each attention head
-    num_heads: usize = 0,          // 0 = auto: hidden_size / head_size
+    intermediate_size: usize = 0, // 0 = auto: hidden_size * 3.5
+    head_size: usize = 64,        // Size of each attention head
+    num_heads: usize = 0,         // 0 = auto: hidden_size / head_size
     layer_norm_epsilon: f32 = 1e-5,
     rescale_every: usize = 6,
     tie_word_embeddings: bool = false,
@@ -81,25 +81,25 @@ pub struct Rwkv6Block {
 /// RWKV-6 Time Mixing with matrix-valued states
 pub struct Rwkv6TimeMixing {
     // Learnable decay parameters (data-dependent)
-    time_maa_x: Tensor,      // [hidden_size]
-    time_maa_w: Tensor,      // [hidden_size]
-    time_maa_k: Tensor,      // [hidden_size]
-    time_maa_v: Tensor,      // [hidden_size]
-    time_maa_r: Tensor,      // [hidden_size]
-    time_maa_g: Tensor,      // [hidden_size] - gate for RWKV-6
+    time_maa_x: Tensor, // [hidden_size]
+    time_maa_w: Tensor, // [hidden_size]
+    time_maa_k: Tensor, // [hidden_size]
+    time_maa_v: Tensor, // [hidden_size]
+    time_maa_r: Tensor, // [hidden_size]
+    time_maa_g: Tensor, // [hidden_size] - gate for RWKV-6
 
     // Decay projections
-    time_decay: Tensor,      // w [hidden_size]
-    time_decay_w1: Tensor,   // [hidden_size, lora_rank]
-    time_decay_w2: Tensor,   // [lora_rank, hidden_size]
-    time_first: Tensor,      // u [num_heads, head_size]
+    time_decay: Tensor,    // w [hidden_size]
+    time_decay_w1: Tensor, // [hidden_size, lora_rank]
+    time_decay_w2: Tensor, // [lora_rank, hidden_size]
+    time_first: Tensor,    // u [num_heads, head_size]
 
     // Projections
     receptance: Tensor,
     key: Tensor,
     value: Tensor,
     output: Tensor,
-    gate: Tensor,            // RWKV-6 adds a gate
+    gate: Tensor, // RWKV-6 adds a gate
 
     // Group norm for output
     ln_x: Tensor,
@@ -139,9 +139,17 @@ impl Model for Rwkv6ModelV2 {
     fn new(config: Rwkv6Config) -> Result<Self> {
         let device = Device::CPU;
 
-        let embeddings = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embeddings = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let ln_out = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let head = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let head = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut blocks = Vec::with_capacity(config.num_hidden_layers);
         for i in 0..config.num_hidden_layers {
@@ -161,7 +169,10 @@ impl Model for Rwkv6ModelV2 {
     fn from_weights(config: Rwkv6Config, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
 
-        if let Some(w) = weights.get("emb.weight").or_else(|| weights.get("rwkv.embeddings.weight")) {
+        if let Some(w) = weights
+            .get("emb.weight")
+            .or_else(|| weights.get("rwkv.embeddings.weight"))
+        {
             model.embeddings = w.clone();
         }
 
@@ -189,7 +200,12 @@ impl Model for Rwkv6ModelV2 {
                     hidden_states = block.forward(&hidden_states)?;
                 }
 
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.ln_out, None, self.config.layer_norm_epsilon)?;
+                hidden_states = ops_fn::layer_norm(
+                    &hidden_states,
+                    &self.ln_out,
+                    None,
+                    self.config.layer_norm_epsilon,
+                )?;
                 let logits = ops_fn::matmul(&hidden_states, &self.head)?;
 
                 Ok(ModelOutputs::Logits {
@@ -216,9 +232,21 @@ impl Model for Rwkv6ModelV2 {
         let mut layer_states: Vec<Rwkv6State> = Vec::new();
         for _ in 0..self.config.num_hidden_layers {
             layer_states.push(Rwkv6State {
-                wkv_state: ops_fn::zeros(&[batch_size, num_heads, head_size, head_size], DataType::Float32, &self.device)?,
-                prev_x_tm: ops_fn::zeros(&[batch_size, self.config.hidden_size], DataType::Float32, &self.device)?,
-                prev_x_cm: ops_fn::zeros(&[batch_size, self.config.hidden_size], DataType::Float32, &self.device)?,
+                wkv_state: ops_fn::zeros(
+                    &[batch_size, num_heads, head_size, head_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
+                prev_x_tm: ops_fn::zeros(
+                    &[batch_size, self.config.hidden_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
+                prev_x_cm: ops_fn::zeros(
+                    &[batch_size, self.config.hidden_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
             });
         }
 
@@ -244,7 +272,8 @@ impl Model for Rwkv6ModelV2 {
                 hidden = block.forward_with_state(&hidden, &mut layer_states[i])?;
             }
 
-            hidden = ops_fn::layer_norm(&hidden, &self.ln_out, None, self.config.layer_norm_epsilon)?;
+            hidden =
+                ops_fn::layer_norm(&hidden, &self.ln_out, None, self.config.layer_norm_epsilon)?;
             let logits = ops_fn::matmul(&hidden, &self.head)?;
 
             let logits_vec: Vec<f32> = logits.to_candle()?.flatten_all()?.to_vec1()?;
@@ -253,7 +282,10 @@ impl Model for Rwkv6ModelV2 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_val).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_val).exp() / exp_sum)
+                    .collect();
 
                 let mut rng = rand::thread_rng();
                 let random_val: f32 = rng.gen();
@@ -269,7 +301,8 @@ impl Model for Rwkv6ModelV2 {
                 }
                 sampled
             } else {
-                logits_vec.iter()
+                logits_vec
+                    .iter()
                     .enumerate()
                     .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
                     .map(|(idx, _)| idx as u32)
@@ -286,24 +319,26 @@ impl Model for Rwkv6ModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
         let inter_size = self.config.effective_intermediate_size();
         let num_heads = self.config.effective_num_heads();
         let head_size = self.config.head_size;
 
-        let param_size = (
-            self.config.vocab_size * self.config.hidden_size +
-            self.config.num_hidden_layers * (
-                4 * self.config.hidden_size * self.config.hidden_size +
-                self.config.hidden_size * inter_size * 2 +
-                self.config.hidden_size * 15
-            )
-        ) * 4;
+        let param_size = (self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (4 * self.config.hidden_size * self.config.hidden_size
+                    + self.config.hidden_size * inter_size * 2
+                    + self.config.hidden_size * 15))
+            * 4;
 
         // Matrix state: [num_heads, head_size, head_size] per layer
-        let state_size = self.config.num_hidden_layers * (num_heads * head_size * head_size + self.config.hidden_size * 2) * 4;
+        let state_size = self.config.num_hidden_layers
+            * (num_heads * head_size * head_size + self.config.hidden_size * 2)
+            * 4;
 
         MemoryRequirements {
             gpu_memory: param_size,
@@ -368,7 +403,10 @@ impl Rwkv6Block {
 
             let x_expanded = x.to_candle()?.unsqueeze(1)?;
             let output_candle = output.to_candle()?;
-            output = Tensor::from_candle(output_candle.slice_assign(&[0..batch_size, t..t+1, 0..hidden_size], &x_expanded)?);
+            output = Tensor::from_candle(
+                output_candle
+                    .slice_assign(&[0..batch_size, t..t + 1, 0..hidden_size], &x_expanded)?,
+            );
         }
 
         Ok(output)
@@ -470,7 +508,9 @@ impl Rwkv6TimeMixing {
         let w = self.time_decay.to_candle()?.neg()?.exp()?;
 
         let ek = k.exp()?;
-        let wkv = ek.broadcast_mul(&v)?.broadcast_div(&ek.broadcast_add(&candle_core::Tensor::ones_like(&ek)?)?)?;
+        let wkv = ek
+            .broadcast_mul(&v)?
+            .broadcast_div(&ek.broadcast_add(&candle_core::Tensor::ones_like(&ek)?)?)?;
 
         // Apply gating
         let output = r_sigmoid.broadcast_mul(&wkv)?;
@@ -487,7 +527,9 @@ impl Rwkv6TimeMixing {
         // Data-dependent mixing
         let maa_x = self.time_maa_x.to_candle()?;
         let one_minus_maa = candle_core::Tensor::ones_like(&maa_x)?.sub(&maa_x)?;
-        let sx = x_candle.broadcast_mul(&maa_x)?.add(&prev_x.broadcast_mul(&one_minus_maa)?)?;
+        let sx = x_candle
+            .broadcast_mul(&maa_x)?
+            .add(&prev_x.broadcast_mul(&one_minus_maa)?)?;
 
         state.prev_x_tm = Tensor::from_candle(x_candle.clone());
 
@@ -534,7 +576,9 @@ impl Rwkv6TimeMixing {
         let state_contrib = wkv_state.matmul(&ek.unsqueeze(3)?)?.squeeze(3)?;
         let direct_contrib = ek.broadcast_mul(&v_heads)?;
         let u_expanded = u.unsqueeze(0)?;
-        let wkv_out = u_expanded.broadcast_mul(&direct_contrib)?.add(&state_contrib)?;
+        let wkv_out = u_expanded
+            .broadcast_mul(&direct_contrib)?
+            .add(&state_contrib)?;
 
         state.wkv_state = Tensor::from_candle(new_state);
 
@@ -675,8 +719,12 @@ impl Rwkv6ChannelMixing {
         let one_minus_k = candle_core::Tensor::ones_like(&maa_k)?.sub(&maa_k)?;
         let one_minus_r = candle_core::Tensor::ones_like(&maa_r)?.sub(&maa_r)?;
 
-        let xk = x_candle.broadcast_mul(&maa_k)?.add(&prev_x.broadcast_mul(&one_minus_k)?)?;
-        let xr = x_candle.broadcast_mul(&maa_r)?.add(&prev_x.broadcast_mul(&one_minus_r)?)?;
+        let xk = x_candle
+            .broadcast_mul(&maa_k)?
+            .add(&prev_x.broadcast_mul(&one_minus_k)?)?;
+        let xr = x_candle
+            .broadcast_mul(&maa_r)?
+            .add(&prev_x.broadcast_mul(&one_minus_r)?)?;
 
         state.prev_x_cm = Tensor::from_candle(x_candle.clone());
 

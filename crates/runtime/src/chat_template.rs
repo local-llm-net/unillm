@@ -29,7 +29,10 @@ impl ChatTemplateFormat {
         let name_lower = model_name.to_lowercase();
         if name_lower.contains("llama-3") || name_lower.contains("llama3") {
             ChatTemplateFormat::Llama3
-        } else if name_lower.contains("qwen") || name_lower.contains("mistral") || name_lower.contains("chatml") {
+        } else if name_lower.contains("qwen")
+            || name_lower.contains("mistral")
+            || name_lower.contains("chatml")
+        {
             ChatTemplateFormat::ChatML
         } else if architecture == "llama" {
             ChatTemplateFormat::Llama2
@@ -120,8 +123,14 @@ mod tests {
     #[test]
     fn test_chatml_render() {
         let messages = vec![
-            ChatMessage { role: "system".into(), content: "You are helpful.".into() },
-            ChatMessage { role: "user".into(), content: "Hello".into() },
+            ChatMessage {
+                role: "system".into(),
+                content: "You are helpful.".into(),
+            },
+            ChatMessage {
+                role: "user".into(),
+                content: "Hello".into(),
+            },
         ];
         let result = ChatTemplateFormat::ChatML.render(&messages);
         assert!(result.contains("<|im_start|>system"));
@@ -131,9 +140,10 @@ mod tests {
 
     #[test]
     fn test_llama3_render() {
-        let messages = vec![
-            ChatMessage { role: "user".into(), content: "Hello".into() },
-        ];
+        let messages = vec![ChatMessage {
+            role: "user".into(),
+            content: "Hello".into(),
+        }];
         let result = ChatTemplateFormat::Llama3.render(&messages);
         assert!(result.contains("<|begin_of_text|>"));
         assert!(result.contains("<|start_header_id|>user"));

@@ -8,19 +8,19 @@
 //!
 //! Supports: RWKV-4 models (169M to 14B)
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// RWKV-4 model configuration
 model_config!(Rwkv4Config {
     vocab_size: usize = 50277,
-    hidden_size: usize = 768,      // d_model
+    hidden_size: usize = 768, // d_model
     num_hidden_layers: usize = 12,
-    intermediate_size: usize = 0,  // 0 = auto: hidden_size * 4
+    intermediate_size: usize = 0, // 0 = auto: hidden_size * 4
     layer_norm_epsilon: f32 = 1e-5,
-    rescale_every: usize = 6,      // Rescale every N layers for numerical stability
+    rescale_every: usize = 6, // Rescale every N layers for numerical stability
     tie_word_embeddings: bool = false,
     pad_token_id: i64 = 0,
     bos_token_id: i64 = 0,
@@ -71,29 +71,29 @@ pub struct Rwkv4Block {
 /// RWKV-4 Time Mixing (attention-like with linear complexity)
 pub struct Rwkv4TimeMixing {
     // Learnable parameters
-    time_decay: Tensor,      // w [hidden_size]
-    time_first: Tensor,      // u [hidden_size]
-    time_mix_k: Tensor,      // [hidden_size]
-    time_mix_v: Tensor,      // [hidden_size]
-    time_mix_r: Tensor,      // [hidden_size]
+    time_decay: Tensor, // w [hidden_size]
+    time_first: Tensor, // u [hidden_size]
+    time_mix_k: Tensor, // [hidden_size]
+    time_mix_v: Tensor, // [hidden_size]
+    time_mix_r: Tensor, // [hidden_size]
 
     // Projections
-    key: Tensor,             // W_k [hidden_size, hidden_size]
-    value: Tensor,           // W_v [hidden_size, hidden_size]
-    receptance: Tensor,      // W_r [hidden_size, hidden_size]
-    output: Tensor,          // W_o [hidden_size, hidden_size]
+    key: Tensor,        // W_k [hidden_size, hidden_size]
+    value: Tensor,      // W_v [hidden_size, hidden_size]
+    receptance: Tensor, // W_r [hidden_size, hidden_size]
+    output: Tensor,     // W_o [hidden_size, hidden_size]
 
     hidden_size: usize,
 }
 
 /// RWKV-4 Channel Mixing (FFN-like)
 pub struct Rwkv4ChannelMixing {
-    time_mix_k: Tensor,      // [hidden_size]
-    time_mix_r: Tensor,      // [hidden_size]
+    time_mix_k: Tensor, // [hidden_size]
+    time_mix_r: Tensor, // [hidden_size]
 
-    key: Tensor,             // [hidden_size, intermediate_size]
-    value: Tensor,           // [intermediate_size, hidden_size]
-    receptance: Tensor,      // [hidden_size, hidden_size]
+    key: Tensor,        // [hidden_size, intermediate_size]
+    value: Tensor,      // [intermediate_size, hidden_size]
+    receptance: Tensor, // [hidden_size, hidden_size]
 
     hidden_size: usize,
     intermediate_size: usize,
@@ -118,9 +118,17 @@ impl Model for Rwkv4ModelV2 {
     fn new(config: Rwkv4Config) -> Result<Self> {
         let device = Device::CPU;
 
-        let embeddings = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embeddings = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let ln_out = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let head = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let head = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut blocks = Vec::with_capacity(config.num_hidden_layers);
         for i in 0..config.num_hidden_layers {
@@ -140,11 +148,17 @@ impl Model for Rwkv4ModelV2 {
     fn from_weights(config: Rwkv4Config, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
 
-        if let Some(w) = weights.get("emb.weight").or_else(|| weights.get("rwkv.embeddings.weight")) {
+        if let Some(w) = weights
+            .get("emb.weight")
+            .or_else(|| weights.get("rwkv.embeddings.weight"))
+        {
             model.embeddings = w.clone();
         }
 
-        if let Some(w) = weights.get("ln_out.weight").or_else(|| weights.get("rwkv.ln_out.weight")) {
+        if let Some(w) = weights
+            .get("ln_out.weight")
+            .or_else(|| weights.get("rwkv.ln_out.weight"))
+        {
             model.ln_out = w.clone();
         }
 
@@ -168,7 +182,12 @@ impl Model for Rwkv4ModelV2 {
                     hidden_states = block.forward(&hidden_states)?;
                 }
 
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.ln_out, None, self.config.layer_norm_epsilon)?;
+                hidden_states = ops_fn::layer_norm(
+                    &hidden_states,
+                    &self.ln_out,
+                    None,
+                    self.config.layer_norm_epsilon,
+                )?;
                 let logits = ops_fn::matmul(&hidden_states, &self.head)?;
 
                 Ok(ModelOutputs::Logits {
@@ -192,10 +211,26 @@ impl Model for Rwkv4ModelV2 {
         let mut layer_states: Vec<Rwkv4State> = Vec::new();
         for _ in 0..self.config.num_hidden_layers {
             layer_states.push(Rwkv4State {
-                num: ops_fn::zeros(&[batch_size, self.config.hidden_size], DataType::Float32, &self.device)?,
-                den: ops_fn::zeros(&[batch_size, self.config.hidden_size], DataType::Float32, &self.device)?,
-                prev_x_tm: ops_fn::zeros(&[batch_size, self.config.hidden_size], DataType::Float32, &self.device)?,
-                prev_x_cm: ops_fn::zeros(&[batch_size, self.config.hidden_size], DataType::Float32, &self.device)?,
+                num: ops_fn::zeros(
+                    &[batch_size, self.config.hidden_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
+                den: ops_fn::zeros(
+                    &[batch_size, self.config.hidden_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
+                prev_x_tm: ops_fn::zeros(
+                    &[batch_size, self.config.hidden_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
+                prev_x_cm: ops_fn::zeros(
+                    &[batch_size, self.config.hidden_size],
+                    DataType::Float32,
+                    &self.device,
+                )?,
             });
         }
 
@@ -221,7 +256,8 @@ impl Model for Rwkv4ModelV2 {
                 hidden = block.forward_with_state(&hidden, &mut layer_states[i])?;
             }
 
-            hidden = ops_fn::layer_norm(&hidden, &self.ln_out, None, self.config.layer_norm_epsilon)?;
+            hidden =
+                ops_fn::layer_norm(&hidden, &self.ln_out, None, self.config.layer_norm_epsilon)?;
             let logits = ops_fn::matmul(&hidden, &self.head)?;
 
             let logits_vec: Vec<f32> = logits.to_candle()?.flatten_all()?.to_vec1()?;
@@ -230,7 +266,10 @@ impl Model for Rwkv4ModelV2 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_val).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_val).exp() / exp_sum)
+                    .collect();
 
                 let mut rng = rand::thread_rng();
                 let random_val: f32 = rng.gen();
@@ -246,7 +285,8 @@ impl Model for Rwkv4ModelV2 {
                 }
                 sampled
             } else {
-                logits_vec.iter()
+                logits_vec
+                    .iter()
                     .enumerate()
                     .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
                     .map(|(idx, _)| idx as u32)
@@ -263,18 +303,21 @@ impl Model for Rwkv4ModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
         let inter_size = self.config.effective_intermediate_size();
-        let param_size = (
-            self.config.vocab_size * self.config.hidden_size +
-            self.config.num_hidden_layers * (
-                4 * self.config.hidden_size * self.config.hidden_size +  // time mixing projections
+        let param_size = (self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (
+                    4 * self.config.hidden_size * self.config.hidden_size +  // time mixing projections
                 self.config.hidden_size * inter_size * 2 +                // channel mixing
-                self.config.hidden_size * 10                              // various parameters
-            )
-        ) * 4;
+                self.config.hidden_size * 10
+                    // various parameters
+                ))
+            * 4;
 
         let state_size = self.config.num_hidden_layers * self.config.hidden_size * 4 * 4;
 
@@ -346,7 +389,9 @@ impl Rwkv4Block {
             // Update output at position t
             let x_expanded = x.to_candle()?.unsqueeze(1)?;
             let output_candle = output.to_candle()?;
-            output = Tensor::from_candle(output_candle.slice_assign(&[0..batch_size, t..t+1, 0..shape[2]], &x_expanded)?);
+            output = Tensor::from_candle(
+                output_candle.slice_assign(&[0..batch_size, t..t + 1, 0..shape[2]], &x_expanded)?,
+            );
         }
 
         Ok(output)
@@ -419,7 +464,8 @@ impl Rwkv4TimeMixing {
     fn forward(&self, x: &Tensor, _position: usize) -> Result<Tensor> {
         // Simplified forward without state (uses zeros for prev_x)
         let x_candle = x.to_candle()?;
-        let zeros = candle_core::Tensor::zeros(x_candle.dims(), x_candle.dtype(), x_candle.device())?;
+        let zeros =
+            candle_core::Tensor::zeros(x_candle.dims(), x_candle.dtype(), x_candle.device())?;
 
         // Time mixing
         let mix_k = self.time_mix_k.to_candle()?;
@@ -430,9 +476,15 @@ impl Rwkv4TimeMixing {
         let one_minus_k = candle_core::Tensor::ones_like(&mix_k)?.sub(&mix_k)?;
         let one_minus_v = candle_core::Tensor::ones_like(&mix_v)?.sub(&mix_v)?;
         let one_minus_r = candle_core::Tensor::ones_like(&mix_r)?.sub(&mix_r)?;
-        let xk = x_candle.broadcast_mul(&mix_k)?.add(&zeros.broadcast_mul(&one_minus_k)?)?;
-        let xv = x_candle.broadcast_mul(&mix_v)?.add(&zeros.broadcast_mul(&one_minus_v)?)?;
-        let xr = x_candle.broadcast_mul(&mix_r)?.add(&zeros.broadcast_mul(&one_minus_r)?)?;
+        let xk = x_candle
+            .broadcast_mul(&mix_k)?
+            .add(&zeros.broadcast_mul(&one_minus_k)?)?;
+        let xv = x_candle
+            .broadcast_mul(&mix_v)?
+            .add(&zeros.broadcast_mul(&one_minus_v)?)?;
+        let xr = x_candle
+            .broadcast_mul(&mix_r)?
+            .add(&zeros.broadcast_mul(&one_minus_r)?)?;
 
         // Project
         let k_proj = self.key.to_candle()?;
@@ -455,7 +507,9 @@ impl Rwkv4TimeMixing {
             let ek = (u.broadcast_add(&k)?).exp()?;
             let numerator = ek.broadcast_mul(&v)?;
             let denominator = ek;
-            numerator.broadcast_div(&denominator.broadcast_add(&candle_core::Tensor::ones_like(&denominator)?)?)?
+            numerator.broadcast_div(
+                &denominator.broadcast_add(&candle_core::Tensor::ones_like(&denominator)?)?,
+            )?
         };
 
         // Output
@@ -478,9 +532,15 @@ impl Rwkv4TimeMixing {
         let one_minus_v = candle_core::Tensor::ones_like(&mix_v)?.sub(&mix_v)?;
         let one_minus_r = candle_core::Tensor::ones_like(&mix_r)?.sub(&mix_r)?;
 
-        let xk = x_candle.broadcast_mul(&mix_k)?.add(&prev_x.broadcast_mul(&one_minus_k)?)?;
-        let xv = x_candle.broadcast_mul(&mix_v)?.add(&prev_x.broadcast_mul(&one_minus_v)?)?;
-        let xr = x_candle.broadcast_mul(&mix_r)?.add(&prev_x.broadcast_mul(&one_minus_r)?)?;
+        let xk = x_candle
+            .broadcast_mul(&mix_k)?
+            .add(&prev_x.broadcast_mul(&one_minus_k)?)?;
+        let xv = x_candle
+            .broadcast_mul(&mix_v)?
+            .add(&prev_x.broadcast_mul(&one_minus_v)?)?;
+        let xr = x_candle
+            .broadcast_mul(&mix_r)?
+            .add(&prev_x.broadcast_mul(&one_minus_r)?)?;
 
         // Update state
         state.prev_x_tm = Tensor::from_candle(x_candle.clone());
@@ -514,11 +574,16 @@ impl Rwkv4TimeMixing {
         // denominator = e^(u+k) + w * den_prev
         let denominator = ek.add(&w.broadcast_mul(&den_prev)?)?;
 
-        let wkv = numerator.broadcast_div(&denominator.broadcast_add(&candle_core::Tensor::full(1e-8f32, denominator.dims(), denominator.device())?)?)?;
+        let wkv = numerator.broadcast_div(&denominator.broadcast_add(
+            &candle_core::Tensor::full(1e-8f32, denominator.dims(), denominator.device())?,
+        )?)?;
 
         // Update WKV state
         let ek_simple = k.exp()?;
-        state.num = Tensor::from_candle(w.broadcast_mul(&num_prev)?.add(&ek_simple.broadcast_mul(&v)?)?);
+        state.num = Tensor::from_candle(
+            w.broadcast_mul(&num_prev)?
+                .add(&ek_simple.broadcast_mul(&v)?)?,
+        );
         state.den = Tensor::from_candle(w.broadcast_mul(&den_prev)?.add(&ek_simple)?);
 
         // Output
@@ -594,7 +659,8 @@ impl Rwkv4ChannelMixing {
 
     fn forward(&self, x: &Tensor, _position: usize) -> Result<Tensor> {
         let x_candle = x.to_candle()?;
-        let zeros = candle_core::Tensor::zeros(x_candle.dims(), x_candle.dtype(), x_candle.device())?;
+        let zeros =
+            candle_core::Tensor::zeros(x_candle.dims(), x_candle.dtype(), x_candle.device())?;
 
         // Channel mixing with zeros for prev_x
         let mix_k = self.time_mix_k.to_candle()?;
@@ -602,8 +668,12 @@ impl Rwkv4ChannelMixing {
 
         let one_minus_k = candle_core::Tensor::ones_like(&mix_k)?.sub(&mix_k)?;
         let one_minus_r = candle_core::Tensor::ones_like(&mix_r)?.sub(&mix_r)?;
-        let xk = x_candle.broadcast_mul(&mix_k)?.add(&zeros.broadcast_mul(&one_minus_k)?)?;
-        let xr = x_candle.broadcast_mul(&mix_r)?.add(&zeros.broadcast_mul(&one_minus_r)?)?;
+        let xk = x_candle
+            .broadcast_mul(&mix_k)?
+            .add(&zeros.broadcast_mul(&one_minus_k)?)?;
+        let xr = x_candle
+            .broadcast_mul(&mix_r)?
+            .add(&zeros.broadcast_mul(&one_minus_r)?)?;
 
         // Project
         let k_proj = self.key.to_candle()?;
@@ -638,8 +708,12 @@ impl Rwkv4ChannelMixing {
         let one_minus_k = candle_core::Tensor::ones_like(&mix_k)?.sub(&mix_k)?;
         let one_minus_r = candle_core::Tensor::ones_like(&mix_r)?.sub(&mix_r)?;
 
-        let xk = x_candle.broadcast_mul(&mix_k)?.add(&prev_x.broadcast_mul(&one_minus_k)?)?;
-        let xr = x_candle.broadcast_mul(&mix_r)?.add(&prev_x.broadcast_mul(&one_minus_r)?)?;
+        let xk = x_candle
+            .broadcast_mul(&mix_k)?
+            .add(&prev_x.broadcast_mul(&one_minus_k)?)?;
+        let xr = x_candle
+            .broadcast_mul(&mix_r)?
+            .add(&prev_x.broadcast_mul(&one_minus_r)?)?;
 
         // Update state
         state.prev_x_cm = Tensor::from_candle(x_candle.clone());

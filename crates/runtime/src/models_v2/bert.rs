@@ -8,10 +8,10 @@
 //! - Uses LayerNorm (not RMSNorm)
 //! - Has a pooler for [CLS] token representation
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(BertConfig {
     vocab_size: usize = 30522,
@@ -40,7 +40,7 @@ impl BertConfig {
             num_hidden_layers: gguf.num_hidden_layers,
             num_attention_heads: gguf.num_attention_heads,
             max_position_embeddings: gguf.max_position_embeddings,
-            layer_norm_eps: gguf.rms_norm_eps,  // GGUF uses rms_norm_eps field
+            layer_norm_eps: gguf.rms_norm_eps, // GGUF uses rms_norm_eps field
             ..Default::default()
         }
     }
@@ -155,9 +155,11 @@ impl Model for BertModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         let (input_ids, attention_mask, token_type_ids) = match inputs {
-            ModelInputs::Text { input_ids, attention_mask, position_ids: _ } => {
-                (input_ids, attention_mask.as_ref(), None)
-            }
+            ModelInputs::Text {
+                input_ids,
+                attention_mask,
+                position_ids: _,
+            } => (input_ids, attention_mask.as_ref(), None),
             _ => return Err(anyhow::anyhow!("BERT expects text input")),
         };
 
@@ -195,13 +197,19 @@ impl Model for BertModelV2 {
         let param_size = (self.config.vocab_size * self.config.hidden_size
             + self.config.max_position_embeddings * self.config.hidden_size
             + self.config.type_vocab_size * self.config.hidden_size
-            + self.config.num_hidden_layers * self.config.hidden_size * self.config.hidden_size * 4
-            + self.config.num_hidden_layers * self.config.hidden_size * self.config.intermediate_size * 2)
+            + self.config.num_hidden_layers
+                * self.config.hidden_size
+                * self.config.hidden_size
+                * 4
+            + self.config.num_hidden_layers
+                * self.config.hidden_size
+                * self.config.intermediate_size
+                * 2)
             * 4;
         MemoryRequirements {
             gpu_memory: param_size,
             cpu_memory: param_size / 4,
-            kv_cache_memory: 0,  // BERT doesn't use KV cache (no autoregressive generation)
+            kv_cache_memory: 0, // BERT doesn't use KV cache (no autoregressive generation)
             peak_memory: param_size + param_size / 2,
         }
     }
@@ -268,7 +276,8 @@ impl BertEmbeddings {
         } else {
             // Default to all zeros (segment A)
             let zeros: Vec<i64> = vec![0; batch_size * seq_len];
-            let tt_tensor = Tensor::from_i64_slice(&zeros, &[batch_size, seq_len], input_ids.device())?;
+            let tt_tensor =
+                Tensor::from_i64_slice(&zeros, &[batch_size, seq_len], input_ids.device())?;
             ops_fn::embedding(&tt_tensor, &self.token_type_embeddings)?
         };
 
@@ -558,9 +567,11 @@ impl BertSelfAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // 4. Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, hidden]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_attention_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_attention_heads * self.head_dim,
+        ])?;
 
         Ok(Tensor::from_candle(attn_output))
     }
@@ -711,7 +722,7 @@ impl BertIntermediate {
                 let result = x.relu()?;
                 Ok(Tensor::from_candle(result))
             }
-            _ => ops_fn::gelu(&hidden_states),  // Default to GELU
+            _ => ops_fn::gelu(&hidden_states), // Default to GELU
         }
     }
 

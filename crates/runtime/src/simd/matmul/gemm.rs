@@ -9,15 +9,15 @@
 //! - out: [m, n] f32
 
 use crate::simd::get_simd_backend;
-use crate::simd::quant::{QuantizedTensor, QuantType, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE};
+use crate::simd::quant::{QuantType, QuantizedTensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE};
 
 // ============================================================================
 // Tile Sizes (tuned for typical cache hierarchies)
 // ============================================================================
 
 /// Outer tile size for L2 cache efficiency (256KB typical)
-const TILE_M: usize = 64;  // Output rows (sequence positions)
-const TILE_N: usize = 64;  // Output cols (output features)
+const TILE_M: usize = 64; // Output rows (sequence positions)
+const TILE_N: usize = 64; // Output cols (output features)
 const TILE_K: usize = 256; // Hidden dimension (should be multiple of block size)
 
 /// Threshold for switching to parallel implementation
@@ -89,11 +89,7 @@ pub fn q4_gemm_tiled(
 
                 // Process this tile
                 process_tile(
-                    weight, x, out,
-                    i_tile, i_end,
-                    j_tile, j_end,
-                    k_tile, k_end,
-                    n, k
+                    weight, x, out, i_tile, i_end, j_tile, j_end, k_tile, k_end, n, k,
                 );
             }
         }
@@ -131,7 +127,7 @@ pub fn q4_gemm_tiled_parallel(
     // Each thread handles a contiguous range of output rows
     m_tiles.par_iter().for_each(move |&(i_tile, i_end)| {
         // Compute output for rows [i_tile, i_end)
-        let local_out = out_ptr;  // Copy the SendPtr (it's Copy)
+        let local_out = out_ptr; // Copy the SendPtr (it's Copy)
         for j_tile in (0..n).step_by(TILE_N) {
             let j_end = (j_tile + TILE_N).min(n);
 
@@ -142,11 +138,17 @@ pub fn q4_gemm_tiled_parallel(
                 // This is safe because each thread writes to disjoint rows
                 unsafe {
                     process_tile_unsafe(
-                        weight, x, local_out.0,
-                        i_tile, i_end,
-                        j_tile, j_end,
-                        k_tile, k_end,
-                        n, k
+                        weight,
+                        x,
+                        local_out.0,
+                        i_tile,
+                        i_end,
+                        j_tile,
+                        j_end,
+                        k_tile,
+                        k_end,
+                        n,
+                        k,
                     );
                 }
             }
@@ -164,17 +166,25 @@ fn process_tile(
     weight: &QuantizedTensor,
     x: &[f32],
     out: &mut [f32],
-    i_start: usize, i_end: usize, // M range (output rows)
-    j_start: usize, j_end: usize, // N range (output cols)
-    k_start: usize, k_end: usize, // K range (accumulation)
-    n: usize, k: usize,
+    i_start: usize,
+    i_end: usize, // M range (output rows)
+    j_start: usize,
+    j_end: usize, // N range (output cols)
+    k_start: usize,
+    k_end: usize, // K range (accumulation)
+    n: usize,
+    k: usize,
 ) {
     match weight.quant_type() {
         QuantType::Q4_0 => {
-            process_tile_q4_0(weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k);
+            process_tile_q4_0(
+                weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k,
+            );
         }
         QuantType::Q4_K => {
-            process_tile_q4_k(weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k);
+            process_tile_q4_k(
+                weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k,
+            );
         }
         _ => unimplemented!("GEMM for {:?}", weight.quant_type()),
     }
@@ -186,17 +196,25 @@ unsafe fn process_tile_unsafe(
     weight: &QuantizedTensor,
     x: &[f32],
     out: *mut f32,
-    i_start: usize, i_end: usize,
-    j_start: usize, j_end: usize,
-    k_start: usize, k_end: usize,
-    n: usize, k: usize,
+    i_start: usize,
+    i_end: usize,
+    j_start: usize,
+    j_end: usize,
+    k_start: usize,
+    k_end: usize,
+    n: usize,
+    k: usize,
 ) {
     match weight.quant_type() {
         QuantType::Q4_0 => {
-            process_tile_q4_0_unsafe(weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k);
+            process_tile_q4_0_unsafe(
+                weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k,
+            );
         }
         QuantType::Q4_K => {
-            process_tile_q4_k_unsafe(weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k);
+            process_tile_q4_k_unsafe(
+                weight, x, out, i_start, i_end, j_start, j_end, k_start, k_end, n, k,
+            );
         }
         _ => unimplemented!(),
     }
@@ -208,10 +226,14 @@ fn process_tile_q4_0(
     weight: &QuantizedTensor,
     x: &[f32],
     out: &mut [f32],
-    i_start: usize, i_end: usize,
-    j_start: usize, j_end: usize,
-    k_start: usize, k_end: usize,
-    n: usize, k: usize,
+    i_start: usize,
+    i_end: usize,
+    j_start: usize,
+    j_end: usize,
+    k_start: usize,
+    k_end: usize,
+    n: usize,
+    k: usize,
 ) {
     use crate::simd::quant::q4_0_vec_dot_scalar;
 
@@ -220,7 +242,9 @@ fn process_tile_q4_0(
     let block_k_end = ((k_end + Q4_0_BLOCK_SIZE - 1) / Q4_0_BLOCK_SIZE).min(blocks_per_row);
     let num_blocks = block_k_end - block_k_start;
 
-    if num_blocks == 0 { return; }
+    if num_blocks == 0 {
+        return;
+    }
 
     for i in i_start..i_end {
         // Extract input slice for this row (only the K range we're processing)
@@ -234,7 +258,9 @@ fn process_tile_q4_0(
             let w_row_start = j * blocks_per_row + block_k_start;
             let w_row_end = (j * blocks_per_row + block_k_end).min(all_blocks.len());
 
-            if w_row_start >= all_blocks.len() { continue; }
+            if w_row_start >= all_blocks.len() {
+                continue;
+            }
 
             let w_blocks = &all_blocks[w_row_start..w_row_end];
 
@@ -251,10 +277,14 @@ unsafe fn process_tile_q4_0_unsafe(
     weight: &QuantizedTensor,
     x: &[f32],
     out: *mut f32,
-    i_start: usize, i_end: usize,
-    j_start: usize, j_end: usize,
-    k_start: usize, k_end: usize,
-    n: usize, k: usize,
+    i_start: usize,
+    i_end: usize,
+    j_start: usize,
+    j_end: usize,
+    k_start: usize,
+    k_end: usize,
+    n: usize,
+    k: usize,
 ) {
     use crate::simd::quant::q4_0_vec_dot_scalar;
 
@@ -263,7 +293,9 @@ unsafe fn process_tile_q4_0_unsafe(
     let block_k_end = ((k_end + Q4_0_BLOCK_SIZE - 1) / Q4_0_BLOCK_SIZE).min(blocks_per_row);
     let num_blocks = block_k_end - block_k_start;
 
-    if num_blocks == 0 { return; }
+    if num_blocks == 0 {
+        return;
+    }
 
     for i in i_start..i_end {
         let x_k_start = k_start.min(k);
@@ -275,7 +307,9 @@ unsafe fn process_tile_q4_0_unsafe(
             let w_row_start = j * blocks_per_row + block_k_start;
             let w_row_end = (j * blocks_per_row + block_k_end).min(all_blocks.len());
 
-            if w_row_start >= all_blocks.len() { continue; }
+            if w_row_start >= all_blocks.len() {
+                continue;
+            }
 
             let w_blocks = &all_blocks[w_row_start..w_row_end];
             let partial = q4_0_vec_dot_scalar(w_blocks, x_row);
@@ -293,10 +327,14 @@ fn process_tile_q4_k(
     weight: &QuantizedTensor,
     x: &[f32],
     out: &mut [f32],
-    i_start: usize, i_end: usize,
-    j_start: usize, j_end: usize,
-    k_start: usize, k_end: usize,
-    n: usize, k: usize,
+    i_start: usize,
+    i_end: usize,
+    j_start: usize,
+    j_end: usize,
+    k_start: usize,
+    k_end: usize,
+    n: usize,
+    k: usize,
 ) {
     use crate::simd::quant::q4_k_vec_dot_scalar;
 
@@ -305,7 +343,9 @@ fn process_tile_q4_k(
     let block_k_end = ((k_end + Q4_K_BLOCK_SIZE - 1) / Q4_K_BLOCK_SIZE).min(blocks_per_row);
     let num_blocks = block_k_end - block_k_start;
 
-    if num_blocks == 0 { return; }
+    if num_blocks == 0 {
+        return;
+    }
 
     for i in i_start..i_end {
         let x_k_start = k_start.min(k);
@@ -317,7 +357,9 @@ fn process_tile_q4_k(
             let w_row_start = j * blocks_per_row + block_k_start;
             let w_row_end = (j * blocks_per_row + block_k_end).min(all_blocks.len());
 
-            if w_row_start >= all_blocks.len() { continue; }
+            if w_row_start >= all_blocks.len() {
+                continue;
+            }
 
             let w_blocks = &all_blocks[w_row_start..w_row_end];
             let partial = q4_k_vec_dot_scalar(w_blocks, x_row);
@@ -332,10 +374,14 @@ unsafe fn process_tile_q4_k_unsafe(
     weight: &QuantizedTensor,
     x: &[f32],
     out: *mut f32,
-    i_start: usize, i_end: usize,
-    j_start: usize, j_end: usize,
-    k_start: usize, k_end: usize,
-    n: usize, k: usize,
+    i_start: usize,
+    i_end: usize,
+    j_start: usize,
+    j_end: usize,
+    k_start: usize,
+    k_end: usize,
+    n: usize,
+    k: usize,
 ) {
     use crate::simd::quant::q4_k_vec_dot_scalar;
 
@@ -344,7 +390,9 @@ unsafe fn process_tile_q4_k_unsafe(
     let block_k_end = ((k_end + Q4_K_BLOCK_SIZE - 1) / Q4_K_BLOCK_SIZE).min(blocks_per_row);
     let num_blocks = block_k_end - block_k_start;
 
-    if num_blocks == 0 { return; }
+    if num_blocks == 0 {
+        return;
+    }
 
     for i in i_start..i_end {
         let x_k_start = k_start.min(k);
@@ -356,7 +404,9 @@ unsafe fn process_tile_q4_k_unsafe(
             let w_row_start = j * blocks_per_row + block_k_start;
             let w_row_end = (j * blocks_per_row + block_k_end).min(all_blocks.len());
 
-            if w_row_start >= all_blocks.len() { continue; }
+            if w_row_start >= all_blocks.len() {
+                continue;
+            }
 
             let w_blocks = &all_blocks[w_row_start..w_row_end];
             let partial = q4_k_vec_dot_scalar(w_blocks, x_row);

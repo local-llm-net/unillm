@@ -8,10 +8,10 @@
 //!
 //! Supports: Qwen2-VL-2B, Qwen2-VL-7B, Qwen2-VL-72B
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Qwen2-VL model configuration
 model_config!(Qwen2VLConfig {
@@ -37,7 +37,7 @@ model_config!(Qwen2VLConfig {
     vision_temporal_patch_size: usize = 2,
 
     // Projector config
-    projector_hidden_size: usize = 0,  // 0 = auto: hidden_size
+    projector_hidden_size: usize = 0, // 0 = auto: hidden_size
 
     // Special tokens
     pad_token_id: i64 = 151643,
@@ -199,7 +199,12 @@ impl Model for Qwen2VLModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Multimodal { input_ids, pixel_values, attention_mask, .. } => {
+            ModelInputs::Multimodal {
+                input_ids,
+                pixel_values,
+                attention_mask,
+                ..
+            } => {
                 // Encode images if provided
                 let image_embeds = if let Some(pixels) = pixel_values {
                     let vision_features = self.vision_encoder.forward(pixels)?;
@@ -228,7 +233,8 @@ impl Model for Qwen2VLModelV2 {
             }
             ModelInputs::Text { input_ids, .. } => {
                 // Text-only forward
-                let hidden_states = ops_fn::embedding(input_ids, &self.language_model.embed_tokens)?;
+                let hidden_states =
+                    ops_fn::embedding(input_ids, &self.language_model.embed_tokens)?;
                 let logits = self.language_model.forward(&hidden_states)?;
 
                 Ok(ModelOutputs::Logits {
@@ -236,7 +242,9 @@ impl Model for Qwen2VLModelV2 {
                     hidden_states: None,
                 })
             }
-            _ => Err(anyhow::anyhow!("Qwen2-VL requires text or vision-language inputs")),
+            _ => Err(anyhow::anyhow!(
+                "Qwen2-VL requires text or vision-language inputs"
+            )),
         }
     }
 
@@ -251,7 +259,7 @@ impl Model for Qwen2VLModelV2 {
             let input_ids = Tensor::from_i64_slice(
                 &tokens.iter().map(|&t| t as i64).collect::<Vec<_>>(),
                 &[1, tokens.len()],
-                &self.device
+                &self.device,
             )?;
 
             let inputs = ModelInputs::text(input_ids);
@@ -263,14 +271,20 @@ impl Model for Qwen2VLModelV2 {
             };
 
             let logits_candle = logits.to_candle()?;
-            let last_logits = logits_candle.squeeze(0)?.narrow(0, logits_candle.dims()[1] - 1, 1)?.squeeze(0)?;
+            let last_logits = logits_candle
+                .squeeze(0)?
+                .narrow(0, logits_candle.dims()[1] - 1, 1)?
+                .squeeze(0)?;
             let logits_vec: Vec<f32> = last_logits.to_vec1()?;
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_val).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_val).exp() / exp_sum)
+                    .collect();
 
                 let mut rng = rand::thread_rng();
                 let random_val: f32 = rng.gen();
@@ -286,7 +300,8 @@ impl Model for Qwen2VLModelV2 {
                 }
                 sampled
             } else {
-                logits_vec.iter()
+                logits_vec
+                    .iter()
                     .enumerate()
                     .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
                     .map(|(idx, _)| idx as u32)
@@ -303,14 +318,19 @@ impl Model for Qwen2VLModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let vision_params = self.config.vision_hidden_size * self.config.vision_hidden_size * 4 *
-            self.config.vision_num_hidden_layers;
-        let text_params = self.config.hidden_size * self.config.hidden_size * 4 *
-            self.config.num_hidden_layers;
-        let param_size = (vision_params + text_params + self.config.vocab_size * self.config.hidden_size) * 4;
+        let vision_params = self.config.vision_hidden_size
+            * self.config.vision_hidden_size
+            * 4
+            * self.config.vision_num_hidden_layers;
+        let text_params =
+            self.config.hidden_size * self.config.hidden_size * 4 * self.config.num_hidden_layers;
+        let param_size =
+            (vision_params + text_params + self.config.vocab_size * self.config.hidden_size) * 4;
 
         MemoryRequirements {
             gpu_memory: param_size,
@@ -330,7 +350,12 @@ impl Model for Qwen2VLModelV2 {
 }
 
 impl Qwen2VLModelV2 {
-    fn merge_embeddings(&self, text_embeds: &Tensor, image_embeds: &Tensor, input_ids: &Tensor) -> Result<Tensor> {
+    fn merge_embeddings(
+        &self,
+        text_embeds: &Tensor,
+        image_embeds: &Tensor,
+        input_ids: &Tensor,
+    ) -> Result<Tensor> {
         // Find image token positions and replace with image embeddings
         // For now, return text embeddings (placeholder implementation)
         Ok(text_embeds.clone())
@@ -348,7 +373,12 @@ impl Qwen2VisionEncoder {
 
         let merger = VisionMerger::new(config, device)?;
 
-        Ok(Self { patch_embed, blocks, merger, config: config.clone() })
+        Ok(Self {
+            patch_embed,
+            blocks,
+            merger,
+            config: config.clone(),
+        })
     }
 
     fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
@@ -387,9 +417,12 @@ impl PatchEmbedding3D {
     fn new(config: &Qwen2VLConfig, device: &Device) -> Result<Self> {
         let in_channels = 3 * config.vision_temporal_patch_size;
         let proj = ops_fn::zeros(
-            &[in_channels * config.vision_patch_size * config.vision_patch_size, config.vision_hidden_size],
+            &[
+                in_channels * config.vision_patch_size * config.vision_patch_size,
+                config.vision_hidden_size,
+            ],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self {
@@ -436,7 +469,12 @@ impl VisionTransformerBlock {
         let attn = VisionAttention::new(config, device)?;
         let mlp = VisionMLP::new(config, device)?;
 
-        Ok(Self { norm1, attn, norm2, mlp })
+        Ok(Self {
+            norm1,
+            attn,
+            norm2,
+            mlp,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -482,12 +520,12 @@ impl VisionAttention {
         let qkv = ops_fn::zeros(
             &[config.vision_hidden_size, config.vision_hidden_size * 3],
             DataType::Float32,
-            device
+            device,
         )?;
         let proj = ops_fn::zeros(
             &[config.vision_hidden_size, config.vision_hidden_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self {
@@ -506,12 +544,26 @@ impl VisionAttention {
         let qkv_candle = qkv.to_candle()?;
 
         let q = qkv_candle.narrow(2, 0, self.num_heads * self.head_dim)?;
-        let k = qkv_candle.narrow(2, self.num_heads * self.head_dim, self.num_heads * self.head_dim)?;
-        let v = qkv_candle.narrow(2, self.num_heads * self.head_dim * 2, self.num_heads * self.head_dim)?;
+        let k = qkv_candle.narrow(
+            2,
+            self.num_heads * self.head_dim,
+            self.num_heads * self.head_dim,
+        )?;
+        let v = qkv_candle.narrow(
+            2,
+            self.num_heads * self.head_dim * 2,
+            self.num_heads * self.head_dim,
+        )?;
 
-        let q = q.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = k.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = v.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = q
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = k
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = v
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let scale = (self.head_dim as f32).powf(-0.5);
         let scores = q.contiguous()?.matmul(&k.transpose(2, 3)?.contiguous()?)?;
@@ -520,9 +572,11 @@ impl VisionAttention {
         let attn_weights = candle_nn::ops::softmax_last_dim(&scores)?;
         let attn_output = attn_weights.matmul(&v.contiguous()?)?;
 
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
         ops_fn::matmul(&attn_output, &self.proj)
@@ -553,12 +607,12 @@ impl VisionMLP {
         let fc1 = ops_fn::zeros(
             &[config.vision_hidden_size, config.vision_intermediate_size],
             DataType::Float32,
-            device
+            device,
         )?;
         let fc2 = ops_fn::zeros(
             &[config.vision_intermediate_size, config.vision_hidden_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self { fc1, fc2 })
@@ -596,11 +650,23 @@ impl VisionMerger {
         let target_hidden_size = config.hidden_size;
 
         let mlp = vec![
-            ops_fn::zeros(&[hidden_size, target_hidden_size], DataType::Float32, device)?,
-            ops_fn::zeros(&[target_hidden_size, target_hidden_size], DataType::Float32, device)?,
+            ops_fn::zeros(
+                &[hidden_size, target_hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            ops_fn::zeros(
+                &[target_hidden_size, target_hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         ];
 
-        Ok(Self { mlp, hidden_size, target_hidden_size })
+        Ok(Self {
+            mlp,
+            hidden_size,
+            target_hidden_size,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -635,14 +701,17 @@ impl VisionMerger {
 impl Qwen2VLProjector {
     fn new(config: &Qwen2VLConfig, device: &Device) -> Result<Self> {
         let linear1 = ops_fn::zeros(
-            &[config.vision_hidden_size, config.effective_projector_hidden_size()],
+            &[
+                config.vision_hidden_size,
+                config.effective_projector_hidden_size(),
+            ],
             DataType::Float32,
-            device
+            device,
         )?;
         let linear2 = ops_fn::zeros(
             &[config.effective_projector_hidden_size(), config.hidden_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self { linear1, linear2 })
@@ -673,13 +742,21 @@ impl Qwen2VLProjector {
 
 impl Qwen2VLLanguageModel {
     fn new(config: &Qwen2VLConfig, device: &Device) -> Result<Self> {
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         let lm_head = if config.tie_word_embeddings {
             embed_tokens.clone()
         } else {
-            ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, device)?
+            ops_fn::zeros(
+                &[config.hidden_size, config.vocab_size],
+                DataType::Float32,
+                device,
+            )?
         };
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
@@ -751,7 +828,8 @@ impl Qwen2VLDecoderLayer {
         let self_attn = Qwen2VLAttention::new(config, device)?;
         let mlp = Qwen2VLMLP::new(config, device)?;
         let input_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_attention_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_attention_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         Ok(Self {
             self_attn,
@@ -802,10 +880,26 @@ impl Qwen2VLAttention {
     fn new(config: &Qwen2VLConfig, device: &Device) -> Result<Self> {
         let head_dim = config.hidden_size / config.num_attention_heads;
 
-        let q_proj = ops_fn::zeros(&[config.hidden_size, config.num_attention_heads * head_dim], DataType::Float32, device)?;
-        let k_proj = ops_fn::zeros(&[config.hidden_size, config.num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let v_proj = ops_fn::zeros(&[config.hidden_size, config.num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let o_proj = ops_fn::zeros(&[config.num_attention_heads * head_dim, config.hidden_size], DataType::Float32, device)?;
+        let q_proj = ops_fn::zeros(
+            &[config.hidden_size, config.num_attention_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let k_proj = ops_fn::zeros(
+            &[config.hidden_size, config.num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let v_proj = ops_fn::zeros(
+            &[config.hidden_size, config.num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let o_proj = ops_fn::zeros(
+            &[config.num_attention_heads * head_dim, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             q_proj,
@@ -827,18 +921,41 @@ impl Qwen2VLAttention {
         let k = ops_fn::matmul(hidden_states, &self.k_proj)?;
         let v = ops_fn::matmul(hidden_states, &self.v_proj)?;
 
-        let q = q.to_candle()?.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = k.to_candle()?.reshape(&[batch_size, seq_len, self.num_key_value_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = v.to_candle()?.reshape(&[batch_size, seq_len, self.num_key_value_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = q
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = k
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_key_value_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = v
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_key_value_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         // GQA expansion
         let num_groups = self.num_heads / self.num_key_value_heads;
         let (k, v) = if num_groups > 1 {
-            let k = k.unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+            let k = k
+                .unsqueeze(2)?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
-            let v = v.unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+            let v = v
+                .unsqueeze(2)?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k, v)
         } else {
@@ -864,9 +981,11 @@ impl Qwen2VLAttention {
         let attn_weights = candle_nn::ops::softmax_last_dim(&scores)?;
         let attn_output = attn_weights.matmul(&v.contiguous()?)?;
 
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
         ops_fn::matmul(&attn_output, &self.o_proj)
@@ -902,11 +1021,27 @@ impl Qwen2VLAttention {
 
 impl Qwen2VLMLP {
     fn new(config: &Qwen2VLConfig, device: &Device) -> Result<Self> {
-        let gate_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let up_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let down_proj = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
+        let gate_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let up_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let down_proj = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
-        Ok(Self { gate_proj, up_proj, down_proj })
+        Ok(Self {
+            gate_proj,
+            up_proj,
+            down_proj,
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {

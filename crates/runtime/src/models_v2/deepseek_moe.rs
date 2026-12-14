@@ -6,10 +6,10 @@
 //! - Top-K routing with load balancing
 //! - RoPE embeddings
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(DeepSeekMoEConfig {
     vocab_size: usize = 102400,
@@ -127,7 +127,7 @@ fn apply_rope(
 
     Ok((
         candle_core::Tensor::cat(&[&q_rot1, &q_rot2], 3)?,
-        candle_core::Tensor::cat(&[&k_rot1, &k_rot2], 3)?
+        candle_core::Tensor::cat(&[&k_rot1, &k_rot2], 3)?,
     ))
 }
 
@@ -136,24 +136,47 @@ impl Model for DeepSeekMoEModelV2 {
 
     fn new(config: DeepSeekMoEConfig) -> Result<Self> {
         let device = Device::CPU;
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let lm_head = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let lm_head = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for i in 0..config.num_hidden_layers {
             layers.push(DeepSeekMoELayer::new(&config, &device, i)?);
         }
 
-        Ok(Self { config, device, embed_tokens, layers, norm, lm_head })
+        Ok(Self {
+            config,
+            device,
+            embed_tokens,
+            layers,
+            norm,
+            lm_head,
+        })
     }
 
     fn from_weights(config: DeepSeekMoEConfig, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("model.embed_tokens.weight") { model.embed_tokens = w.clone(); }
-        if let Some(w) = weights.get("model.norm.weight") { model.norm = w.clone(); }
-        if let Some(w) = weights.get("lm_head.weight") { model.lm_head = w.clone(); }
-        for (i, layer) in model.layers.iter_mut().enumerate() { layer.load_weights(&weights, i)?; }
+        if let Some(w) = weights.get("model.embed_tokens.weight") {
+            model.embed_tokens = w.clone();
+        }
+        if let Some(w) = weights.get("model.norm.weight") {
+            model.norm = w.clone();
+        }
+        if let Some(w) = weights.get("lm_head.weight") {
+            model.lm_head = w.clone();
+        }
+        for (i, layer) in model.layers.iter_mut().enumerate() {
+            layer.load_weights(&weights, i)?;
+        }
         Ok(model)
     }
 
@@ -170,7 +193,10 @@ impl Model for DeepSeekMoEModelV2 {
                 hidden = ops_fn::rms_norm(&hidden, &self.norm, self.config.rms_norm_eps)?;
                 let logits = ops_fn::matmul(&hidden, &ops_fn::transpose(&self.lm_head)?)?;
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("DeepSeek-MoE only supports text inputs")),
         }
@@ -185,40 +211,76 @@ impl Model for DeepSeekMoEModelV2 {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
             let input = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
             let outputs = self.forward(&ModelInputs::text(input))?;
-            let logits = match outputs { ModelOutputs::Logits { logits, .. } => logits, _ => return Err(anyhow::anyhow!("Expected logits")) };
+            let logits = match outputs {
+                ModelOutputs::Logits { logits, .. } => logits,
+                _ => return Err(anyhow::anyhow!("Expected logits")),
+            };
             let logits_candle = logits.to_candle()?;
-            let last = logits_candle.narrow(1, logits_candle.dims()[1] - 1, 1)?.squeeze(1)?.squeeze(0)?;
+            let last = logits_candle
+                .narrow(1, logits_candle.dims()[1] - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?;
             let logits_vec: Vec<f32> = last.to_vec1()?;
             let next = if config.do_sample && config.temperature > 0.0 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_v = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_v).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_v).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_v).exp() / exp_sum)
+                    .collect();
                 let mut rng = rand::thread_rng();
                 let r: f32 = rng.gen();
                 let mut cum = 0.0;
                 let mut s = 0u32;
-                for (i, &p) in probs.iter().enumerate() { cum += p; if r <= cum { s = i as u32; break; } }
+                for (i, &p) in probs.iter().enumerate() {
+                    cum += p;
+                    if r <= cum {
+                        s = i as u32;
+                        break;
+                    }
+                }
                 s
             } else {
-                logits_vec.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i as u32).unwrap_or(0)
+                logits_vec
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(0)
             };
-            if next == config.eos_token_id { break; }
+            if next == config.eos_token_id {
+                break;
+            }
             tokens.push(next);
         }
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
     fn memory_requirements(&self) -> MemoryRequirements {
-        let p = self.config.vocab_size * self.config.hidden_size + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
-        MemoryRequirements { gpu_memory: p * 4, cpu_memory: p, kv_cache_memory: 2 * self.config.num_hidden_layers * self.config.max_position_embeddings * self.config.hidden_size * 4, peak_memory: p * 5 }
+        let p = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
+        MemoryRequirements {
+            gpu_memory: p * 4,
+            cpu_memory: p,
+            kv_cache_memory: 2
+                * self.config.num_hidden_layers
+                * self.config.max_position_embeddings
+                * self.config.hidden_size
+                * 4,
+            peak_memory: p * 5,
+        }
     }
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.embed_tokens = self.embed_tokens.to_device(device)?;
         self.norm = self.norm.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
-        for layer in &mut self.layers { layer.to_device(device)?; }
+        for layer in &mut self.layers {
+            layer.to_device(device)?;
+        }
         self.device = device.clone();
         Ok(())
     }
@@ -230,7 +292,11 @@ impl DeepSeekMoELayer {
             self_attn: DeepSeekAttention::new(config, device)?,
             mlp: DeepSeekMoEBlock::new(config, device, layer_idx)?,
             input_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
-            post_attention_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
+            post_attention_layernorm: ops_fn::zeros(
+                &[config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
 
@@ -248,12 +314,24 @@ impl DeepSeekMoELayer {
 
     fn load_weights(&mut self, weights: &ModelWeights, idx: usize) -> Result<()> {
         let p = format!("model.layers.{}", idx);
-        if let Some(w) = weights.get(&format!("{}.self_attn.q_proj.weight", p)) { self.self_attn.q_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.self_attn.k_proj.weight", p)) { self.self_attn.k_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.self_attn.v_proj.weight", p)) { self.self_attn.v_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.self_attn.o_proj.weight", p)) { self.self_attn.o_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.input_layernorm.weight", p)) { self.input_layernorm = w.clone(); }
-        if let Some(w) = weights.get(&format!("{}.post_attention_layernorm.weight", p)) { self.post_attention_layernorm = w.clone(); }
+        if let Some(w) = weights.get(&format!("{}.self_attn.q_proj.weight", p)) {
+            self.self_attn.q_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.self_attn.k_proj.weight", p)) {
+            self.self_attn.k_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.self_attn.v_proj.weight", p)) {
+            self.self_attn.v_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.self_attn.o_proj.weight", p)) {
+            self.self_attn.o_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.input_layernorm.weight", p)) {
+            self.input_layernorm = w.clone();
+        }
+        if let Some(w) = weights.get(&format!("{}.post_attention_layernorm.weight", p)) {
+            self.post_attention_layernorm = w.clone();
+        }
         Ok(())
     }
 
@@ -270,10 +348,26 @@ impl DeepSeekAttention {
     fn new(config: &DeepSeekMoEConfig, device: &Device) -> Result<Self> {
         let head_dim = config.hidden_size / config.num_attention_heads;
         Ok(Self {
-            q_proj: ops_fn::zeros(&[config.hidden_size, config.num_attention_heads * head_dim], DataType::Float32, device)?,
-            k_proj: ops_fn::zeros(&[config.hidden_size, config.num_key_value_heads * head_dim], DataType::Float32, device)?,
-            v_proj: ops_fn::zeros(&[config.hidden_size, config.num_key_value_heads * head_dim], DataType::Float32, device)?,
-            o_proj: ops_fn::zeros(&[config.num_attention_heads * head_dim, config.hidden_size], DataType::Float32, device)?,
+            q_proj: ops_fn::zeros(
+                &[config.hidden_size, config.num_attention_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            k_proj: ops_fn::zeros(
+                &[config.hidden_size, config.num_key_value_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            v_proj: ops_fn::zeros(
+                &[config.hidden_size, config.num_key_value_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            o_proj: ops_fn::zeros(
+                &[config.num_attention_heads * head_dim, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             num_kv_heads: config.num_key_value_heads,
             head_dim,
@@ -289,16 +383,28 @@ impl DeepSeekAttention {
         let k = ops_fn::matmul(hidden_states, &self.k_proj)?.to_candle()?;
         let v = ops_fn::matmul(hidden_states, &self.v_proj)?.to_candle()?;
 
-        let q = q.reshape(&[batch, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = k.reshape(&[batch, seq_len, self.num_kv_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = v.reshape(&[batch, seq_len, self.num_kv_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = q
+            .reshape(&[batch, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = k
+            .reshape(&[batch, seq_len, self.num_kv_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = v
+            .reshape(&[batch, seq_len, self.num_kv_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let (q, k) = apply_rope(&q, &k, seq_len, self.head_dim, rope_theta)?;
 
         let num_groups = self.num_heads / self.num_kv_heads;
         let (k, v) = if num_groups > 1 {
-            let k_exp = k.unsqueeze(2)?.broadcast_as(&[batch, self.num_kv_heads, num_groups, seq_len, self.head_dim])?.reshape(&[batch, self.num_heads, seq_len, self.head_dim])?;
-            let v_exp = v.unsqueeze(2)?.broadcast_as(&[batch, self.num_kv_heads, num_groups, seq_len, self.head_dim])?.reshape(&[batch, self.num_heads, seq_len, self.head_dim])?;
+            let k_exp = k
+                .unsqueeze(2)?
+                .broadcast_as(&[batch, self.num_kv_heads, num_groups, seq_len, self.head_dim])?
+                .reshape(&[batch, self.num_heads, seq_len, self.head_dim])?;
+            let v_exp = v
+                .unsqueeze(2)?
+                .broadcast_as(&[batch, self.num_kv_heads, num_groups, seq_len, self.head_dim])?
+                .reshape(&[batch, self.num_heads, seq_len, self.head_dim])?;
             (k_exp, v_exp)
         } else {
             (k, v)
@@ -311,14 +417,20 @@ impl DeepSeekAttention {
         let device = scores.device();
         let mask = {
             let mut m = vec![0.0f32; seq_len * seq_len];
-            for i in 0..seq_len { for j in (i+1)..seq_len { m[i*seq_len+j] = f32::NEG_INFINITY; } }
+            for i in 0..seq_len {
+                for j in (i + 1)..seq_len {
+                    m[i * seq_len + j] = f32::NEG_INFINITY;
+                }
+            }
             candle_core::Tensor::from_vec(m, &[1, 1, seq_len, seq_len], device)?
         };
         let scores = scores.broadcast_add(&mask)?;
 
         let v = v.contiguous()?;
         let attn = candle_nn::ops::softmax_last_dim(&scores)?.matmul(&v)?;
-        let out = attn.transpose(1, 2)?.reshape(&[batch, seq_len, self.num_heads * self.head_dim])?;
+        let out =
+            attn.transpose(1, 2)?
+                .reshape(&[batch, seq_len, self.num_heads * self.head_dim])?;
         ops_fn::matmul(&Tensor::from_candle(out), &self.o_proj)
     }
 
@@ -338,18 +450,30 @@ impl DeepSeekMoEBlock {
 
         let mut shared_experts = Vec::with_capacity(config.num_shared_experts);
         for _ in 0..config.num_shared_experts {
-            shared_experts.push(DeepSeekExpert::new(config.hidden_size, config.moe_intermediate_size, device)?);
+            shared_experts.push(DeepSeekExpert::new(
+                config.hidden_size,
+                config.moe_intermediate_size,
+                device,
+            )?);
         }
 
         let mut routed_experts = Vec::new();
         if use_moe {
             for _ in 0..config.num_experts {
-                routed_experts.push(DeepSeekExpert::new(config.hidden_size, config.moe_intermediate_size, device)?);
+                routed_experts.push(DeepSeekExpert::new(
+                    config.hidden_size,
+                    config.moe_intermediate_size,
+                    device,
+                )?);
             }
         }
 
         let router = if use_moe {
-            ops_fn::zeros(&[config.hidden_size, config.num_experts], DataType::Float32, device)?
+            ops_fn::zeros(
+                &[config.hidden_size, config.num_experts],
+                DataType::Float32,
+                device,
+            )?
         } else {
             ops_fn::zeros(&[1, 1], DataType::Float32, device)?
         };
@@ -367,7 +491,11 @@ impl DeepSeekMoEBlock {
         let (batch_size, seq_len, hidden_size) = (shape[0], shape[1], shape[2]);
 
         // Shared experts (always active)
-        let mut output = ops_fn::zeros(&[batch_size, seq_len, hidden_size], hidden_states.dtype(), hidden_states.device())?;
+        let mut output = ops_fn::zeros(
+            &[batch_size, seq_len, hidden_size],
+            hidden_states.dtype(),
+            hidden_states.device(),
+        )?;
         for expert in &self.shared_experts {
             let expert_out = expert.forward(hidden_states)?;
             output = ops_fn::add(&output, &expert_out)?;
@@ -398,7 +526,11 @@ impl DeepSeekMoEBlock {
                 let indices = &all_indices[start..start + k];
                 let weights = &all_weights[start..start + k];
 
-                let mut token_output = ops_fn::zeros(&[1, hidden_size], hidden_states.dtype(), hidden_states.device())?;
+                let mut token_output = ops_fn::zeros(
+                    &[1, hidden_size],
+                    hidden_states.dtype(),
+                    hidden_states.device(),
+                )?;
 
                 for (i, &expert_idx) in indices.iter().enumerate() {
                     if (expert_idx as usize) < self.routed_experts.len() {
@@ -415,7 +547,11 @@ impl DeepSeekMoEBlock {
                 }
             }
 
-            let routed_output = Tensor::from_f32_slice(&routed_output_data, &[num_tokens, hidden_size], hidden_states.device())?;
+            let routed_output = Tensor::from_f32_slice(
+                &routed_output_data,
+                &[num_tokens, hidden_size],
+                hidden_states.device(),
+            )?;
             let routed_output = routed_output.reshape(&[batch_size, seq_len, hidden_size])?;
             output = ops_fn::add(&output, &routed_output)?;
         }
@@ -425,8 +561,12 @@ impl DeepSeekMoEBlock {
 
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.router = self.router.to_device(device)?;
-        for expert in &mut self.shared_experts { expert.to_device(device)?; }
-        for expert in &mut self.routed_experts { expert.to_device(device)?; }
+        for expert in &mut self.shared_experts {
+            expert.to_device(device)?;
+        }
+        for expert in &mut self.routed_experts {
+            expert.to_device(device)?;
+        }
         Ok(())
     }
 }
@@ -460,15 +600,45 @@ mod tests {
     use super::*;
     #[test]
     fn test_deepseek_moe_creation() {
-        let config = DeepSeekMoEConfig { vocab_size: 1000, hidden_size: 64, intermediate_size: 256, moe_intermediate_size: 64, num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 4, num_experts: 4, num_experts_per_tok: 2, num_shared_experts: 1, first_k_dense_replace: 1, ..Default::default() };
+        let config = DeepSeekMoEConfig {
+            vocab_size: 1000,
+            hidden_size: 64,
+            intermediate_size: 256,
+            moe_intermediate_size: 64,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            num_experts: 4,
+            num_experts_per_tok: 2,
+            num_shared_experts: 1,
+            first_k_dense_replace: 1,
+            ..Default::default()
+        };
         let model = DeepSeekMoEModelV2::new(config).unwrap();
         assert_eq!(model.config().vocab_size(), 1000);
     }
     #[test]
     fn test_deepseek_moe_forward() {
-        let config = DeepSeekMoEConfig { vocab_size: 100, hidden_size: 64, intermediate_size: 256, moe_intermediate_size: 64, num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 4, num_experts: 4, num_experts_per_tok: 2, num_shared_experts: 1, first_k_dense_replace: 1, ..Default::default() };
+        let config = DeepSeekMoEConfig {
+            vocab_size: 100,
+            hidden_size: 64,
+            intermediate_size: 256,
+            moe_intermediate_size: 64,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            num_experts: 4,
+            num_experts_per_tok: 2,
+            num_shared_experts: 1,
+            first_k_dense_replace: 1,
+            ..Default::default()
+        };
         let model = DeepSeekMoEModelV2::new(config).unwrap();
-        let inputs = ModelInputs::text(ops_fn::zeros(&[1, 4], DataType::Int64, &Device::CPU).unwrap());
-        match model.forward(&inputs).unwrap() { ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[1, 4, 100]), _ => panic!() }
+        let inputs =
+            ModelInputs::text(ops_fn::zeros(&[1, 4], DataType::Int64, &Device::CPU).unwrap());
+        match model.forward(&inputs).unwrap() {
+            ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[1, 4, 100]),
+            _ => panic!(),
+        }
     }
 }

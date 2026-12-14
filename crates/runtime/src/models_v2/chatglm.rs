@@ -11,10 +11,10 @@
 //! - Packed QKV attention (query_key_value combined)
 //! - SwiGLU activation in MLP
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// ChatGLM model configuration using the model_config macro
 model_config!(ChatGLMConfig {
@@ -115,21 +115,17 @@ impl Model for ChatGLMModelV2 {
         let word_embeddings = ops_fn::zeros(
             &[config.vocab_size, config.hidden_size],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
         // Final layer norm
-        let final_layernorm = ops_fn::zeros(
-            &[config.hidden_size],
-            DataType::Float32,
-            &device
-        )?;
+        let final_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         // Output layer (lm_head equivalent)
         let output_layer = ops_fn::zeros(
             &[config.hidden_size, config.vocab_size],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
         // Create transformer layers
@@ -176,17 +172,30 @@ impl Model for ChatGLMModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Text { input_ids, attention_mask, .. } => {
+            ModelInputs::Text {
+                input_ids,
+                attention_mask,
+                ..
+            } => {
                 // 1. Token embedding
                 let mut hidden_states = ops_fn::embedding(input_ids, &self.word_embeddings)?;
 
                 // 2. Apply transformer layers (with RoPE)
                 for layer in &self.layers {
-                    hidden_states = layer.forward(&hidden_states, attention_mask.as_ref(), self.config.rope_theta)?;
+                    hidden_states = layer.forward(
+                        &hidden_states,
+                        attention_mask.as_ref(),
+                        self.config.rope_theta,
+                    )?;
                 }
 
                 // 3. Final layer norm
-                hidden_states = ops_fn::layer_norm(&hidden_states, &self.final_layernorm, None, self.config.rms_norm_eps)?;
+                hidden_states = ops_fn::layer_norm(
+                    &hidden_states,
+                    &self.final_layernorm,
+                    None,
+                    self.config.rms_norm_eps,
+                )?;
 
                 // 4. Output layer (language modeling head)
                 let logits = ops_fn::matmul(&hidden_states, &self.output_layer)?;
@@ -204,7 +213,9 @@ impl Model for ChatGLMModelV2 {
                 };
                 self.forward(&text_inputs)
             }
-            _ => Err(anyhow::anyhow!("ChatGLM model only supports text and multimodal inputs")),
+            _ => Err(anyhow::anyhow!(
+                "ChatGLM model only supports text and multimodal inputs"
+            )),
         }
     }
 
@@ -220,7 +231,8 @@ impl Model for ChatGLMModelV2 {
         for _ in 0..config.max_new_tokens {
             // Create input tensor from current tokens
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -250,9 +262,7 @@ impl Model for ChatGLMModelV2 {
                     .squeeze(0)?
             } else {
                 let seq_len = shape[0];
-                logits_candle
-                    .narrow(0, seq_len - 1, 1)?
-                    .squeeze(0)?
+                logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
             };
 
             // Convert to probabilities and sample
@@ -260,14 +270,13 @@ impl Model for ChatGLMModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 // Softmax
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -328,9 +337,11 @@ impl Model for ChatGLMModelV2 {
                         );
 
         let param_bytes = param_size * 4; // float32
-        let kv_cache_bytes = 2 * self.config.num_hidden_layers *
-                           self.config.max_position_embeddings *
-                           self.config.hidden_size * 4;
+        let kv_cache_bytes = 2
+            * self.config.num_hidden_layers
+            * self.config.max_position_embeddings
+            * self.config.hidden_size
+            * 4;
 
         MemoryRequirements {
             gpu_memory: param_bytes,
@@ -357,7 +368,8 @@ impl Model for ChatGLMModelV2 {
 impl ChatGLMLayer {
     fn new(config: &ChatGLMConfig, device: &Device) -> Result<Self> {
         let input_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_attention_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_attention_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
         let self_attention = ChatGLMAttention::new(config, device)?;
         let mlp = ChatGLMMLP::new(config, device)?;
 
@@ -369,18 +381,26 @@ impl ChatGLMLayer {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // 1. Pre-attention layer norm
         let normed = ops_fn::layer_norm(hidden_states, &self.input_layernorm, None, 1e-5)?;
 
         // 2. Self attention (with RoPE and packed QKV)
-        let attn_output = self.self_attention.forward(&normed, attention_mask, rope_theta)?;
+        let attn_output = self
+            .self_attention
+            .forward(&normed, attention_mask, rope_theta)?;
 
         // 3. Residual connection
         let hidden_states = ops_fn::add(hidden_states, &attn_output)?;
 
         // 4. Pre-MLP layer norm
-        let normed = ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-5)?;
+        let normed =
+            ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-5)?;
 
         // 5. MLP with SwiGLU
         let mlp_output = self.mlp.forward(&normed)?;
@@ -488,11 +508,8 @@ impl ChatGLMAttention {
 
         // ChatGLM uses packed QKV: [hidden, (num_heads + 2*num_kv_heads) * head_dim]
         let qkv_size = (num_heads + 2 * num_key_value_heads) * head_dim;
-        let query_key_value = ops_fn::zeros(
-            &[config.hidden_size, qkv_size],
-            DataType::Float32,
-            device
-        )?;
+        let query_key_value =
+            ops_fn::zeros(&[config.hidden_size, qkv_size], DataType::Float32, device)?;
 
         // Optional QKV bias
         let qkv_bias = if config.add_qkv_bias {
@@ -505,7 +522,7 @@ impl ChatGLMAttention {
         let dense = ops_fn::zeros(
             &[num_heads * head_dim, config.hidden_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self {
@@ -519,7 +536,12 @@ impl ChatGLMAttention {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, _attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        _attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // Get batch and sequence length from hidden_states shape
         let shape = hidden_states.shape();
         let (batch_size, seq_len, _hidden_size) = if shape.len() == 3 {
@@ -569,7 +591,8 @@ impl ChatGLMAttention {
             .transpose(1, 2)?;
 
         // 4. Apply RoPE (Rotary Position Embedding) to Q and K
-        let (q_with_rope, k_with_rope) = apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
+        let (q_with_rope, k_with_rope) =
+            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
 
         // 5. Handle GQA (Grouped Query Attention) - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
@@ -577,11 +600,23 @@ impl ChatGLMAttention {
             // Repeat K and V along the head dimension
             let k_rep = k_with_rope
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -621,9 +656,11 @@ impl ChatGLMAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // 7. Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, heads * head_dim]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -672,12 +709,12 @@ impl ChatGLMMLP {
         let dense_h_to_4h = ops_fn::zeros(
             &[config.hidden_size, config.intermediate_size * 2],
             DataType::Float32,
-            device
+            device,
         )?;
         let dense_4h_to_h = ops_fn::zeros(
             &[config.intermediate_size, config.hidden_size],
             DataType::Float32,
-            device
+            device,
         )?;
 
         Ok(Self {

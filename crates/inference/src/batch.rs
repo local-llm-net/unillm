@@ -1,4 +1,4 @@
-use crate::{InferenceRequest, InferenceResponse, types::*};
+use crate::{types::*, InferenceRequest, InferenceResponse};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
@@ -142,7 +142,9 @@ impl BatchProcessor {
         while let Some(batch) = pending_batches.front() {
             if self.is_batch_ready(batch).await {
                 return pending_batches.pop_front();
-            } else if batch.created_at.elapsed() > Duration::from_millis(self.config.batch_timeout_ms) {
+            } else if batch.created_at.elapsed()
+                > Duration::from_millis(self.config.batch_timeout_ms)
+            {
                 // Force process timed out batch
                 return pending_batches.pop_front();
             } else {
@@ -172,21 +174,29 @@ impl BatchProcessor {
     }
 
     /// Mark batch as completed
-    pub async fn complete_batch(&self, batch_id: BatchId, results: Vec<InferenceResponse>) -> InferenceResult<()> {
+    pub async fn complete_batch(
+        &self,
+        batch_id: BatchId,
+        results: Vec<InferenceResponse>,
+    ) -> InferenceResult<()> {
         let mut active_batches = self.active_batches.write().await;
 
         if let Some(active_batch) = active_batches.remove(&batch_id) {
             let processing_time = active_batch.started_at.elapsed();
 
             // Record performance metrics for optimization
-            self.record_batch_performance(&active_batch.batch, &results, processing_time).await;
+            self.record_batch_performance(&active_batch.batch, &results, processing_time)
+                .await;
         }
 
         Ok(())
     }
 
     /// Group requests into optimal batches
-    async fn group_requests_for_batching(&self, requests: Vec<InferenceRequest>) -> Vec<Vec<InferenceRequest>> {
+    async fn group_requests_for_batching(
+        &self,
+        requests: Vec<InferenceRequest>,
+    ) -> Vec<Vec<InferenceRequest>> {
         let mut groups = Vec::new();
         let mut remaining_requests = requests;
 
@@ -206,7 +216,10 @@ impl BatchProcessor {
     }
 
     /// Form an optimal batch from available requests
-    async fn form_optimal_batch(&self, requests: &mut Vec<InferenceRequest>) -> Vec<InferenceRequest> {
+    async fn form_optimal_batch(
+        &self,
+        requests: &mut Vec<InferenceRequest>,
+    ) -> Vec<InferenceRequest> {
         if requests.is_empty() {
             return Vec::new();
         }
@@ -249,7 +262,9 @@ impl BatchProcessor {
         let strategy = self.determine_batch_strategy(&requests).await;
 
         // Estimate processing time
-        let estimated_processing_time = self.estimate_batch_processing_time(&requests, &strategy).await;
+        let estimated_processing_time = self
+            .estimate_batch_processing_time(&requests, &strategy)
+            .await;
 
         // Calculate priority score
         let priority_score = self.calculate_batch_priority(&requests).await;
@@ -267,12 +282,15 @@ impl BatchProcessor {
     /// Determine optimal batching strategy
     async fn determine_batch_strategy(&self, requests: &[InferenceRequest]) -> BatchingStrategy {
         // Analyze request characteristics
-        let avg_length = requests.iter()
-            .map(|r| r.prompt.len())
-            .sum::<usize>() as f32 / requests.len() as f32;
+        let avg_length =
+            requests.iter().map(|r| r.prompt.len()).sum::<usize>() as f32 / requests.len() as f32;
 
-        let has_high_priority = requests.iter()
-            .any(|r| matches!(r.metadata.priority, RequestPriority::High | RequestPriority::Critical));
+        let has_high_priority = requests.iter().any(|r| {
+            matches!(
+                r.metadata.priority,
+                RequestPriority::High | RequestPriority::Critical
+            )
+        });
 
         let has_streaming = requests.iter().any(|r| r.metadata.stream);
 
@@ -289,8 +307,13 @@ impl BatchProcessor {
     }
 
     /// Estimate processing time for a batch
-    async fn estimate_batch_processing_time(&self, requests: &[InferenceRequest], strategy: &BatchingStrategy) -> Duration {
-        let total_tokens = requests.iter()
+    async fn estimate_batch_processing_time(
+        &self,
+        requests: &[InferenceRequest],
+        strategy: &BatchingStrategy,
+    ) -> Duration {
+        let total_tokens = requests
+            .iter()
             .map(|r| r.prompt.len() + r.sampling_params.max_tokens.unwrap_or(100))
             .sum::<usize>();
 
@@ -342,22 +365,39 @@ impl BatchProcessor {
     /// Check if batch is ready for processing
     async fn is_batch_ready(&self, batch: &Batch) -> bool {
         // Batch is ready if it's full or has been waiting too long
-        batch.requests.len() >= self.config.max_batch_size ||
-        batch.created_at.elapsed() >= Duration::from_millis(self.config.batch_timeout_ms)
+        batch.requests.len() >= self.config.max_batch_size
+            || batch.created_at.elapsed() >= Duration::from_millis(self.config.batch_timeout_ms)
     }
 
     /// Record performance metrics for batch optimization
-    async fn record_batch_performance(&self, batch: &Batch, results: &[InferenceResponse], processing_time: Duration) {
+    async fn record_batch_performance(
+        &self,
+        batch: &Batch,
+        results: &[InferenceResponse],
+        processing_time: Duration,
+    ) {
         // Calculate metrics from results
         let total_tokens: usize = results.iter().map(|r| r.stats.total_tokens).sum();
         let throughput = total_tokens as f64 / processing_time.as_secs_f64();
-        let avg_latency = results.iter().map(|r| r.stats.total_time_ms).sum::<f64>() / results.len() as f64;
-        let avg_cache_hit_rate = results.iter().map(|r| r.metadata.cache_info.hit_rate).sum::<f32>() / results.len() as f32;
-        let avg_gpu_utilization = results.iter().map(|r| r.metadata.resource_usage.gpu_utilization).sum::<f32>() / results.len() as f32;
+        let avg_latency =
+            results.iter().map(|r| r.stats.total_time_ms).sum::<f64>() / results.len() as f64;
+        let avg_cache_hit_rate = results
+            .iter()
+            .map(|r| r.metadata.cache_info.hit_rate)
+            .sum::<f32>()
+            / results.len() as f32;
+        let avg_gpu_utilization = results
+            .iter()
+            .map(|r| r.metadata.resource_usage.gpu_utilization)
+            .sum::<f32>()
+            / results.len() as f32;
 
-        let avg_sequence_length = batch.requests.iter()
+        let avg_sequence_length = batch
+            .requests
+            .iter()
             .map(|r| r.prompt.len() as f32)
-            .sum::<f32>() / batch.requests.len() as f32;
+            .sum::<f32>()
+            / batch.requests.len() as f32;
 
         // Store performance record (this would be used by the optimizer)
         let _record = BatchPerformanceRecord {
@@ -380,11 +420,10 @@ impl BatchProcessor {
         let pending_batches = self.pending_batches.read().await;
         let active_batches = self.active_batches.read().await;
 
-        let pending_requests: usize = pending_batches.iter()
-            .map(|b| b.requests.len())
-            .sum();
+        let pending_requests: usize = pending_batches.iter().map(|b| b.requests.len()).sum();
 
-        let active_requests: usize = active_batches.iter()
+        let active_requests: usize = active_batches
+            .iter()
             .map(|(_, b)| b.batch.requests.len())
             .sum();
 
@@ -418,7 +457,11 @@ impl BatchOptimizer {
     }
 
     /// Recommend optimal batching strategy based on current conditions
-    pub async fn recommend_strategy(&self, current_load: f32, average_latency: f32) -> BatchingStrategy {
+    pub async fn recommend_strategy(
+        &self,
+        current_load: f32,
+        average_latency: f32,
+    ) -> BatchingStrategy {
         let history = self.performance_history.read().await;
 
         if history.is_empty() {
@@ -426,7 +469,8 @@ impl BatchOptimizer {
         }
 
         // Analyze recent performance to recommend strategy
-        let recent_records: Vec<_> = history.iter()
+        let recent_records: Vec<_> = history
+            .iter()
             .filter(|r| r.timestamp.elapsed() < Duration::from_secs(300))
             .collect();
 
@@ -439,18 +483,23 @@ impl BatchOptimizer {
         let mut best_score = 0.0;
 
         for strategy in &self.strategies {
-            let strategy_records: Vec<_> = recent_records.iter()
+            let strategy_records: Vec<_> = recent_records
+                .iter()
                 .filter(|r| r.strategy == *strategy)
                 .collect();
 
             if !strategy_records.is_empty() {
-                let avg_throughput = strategy_records.iter()
+                let avg_throughput = strategy_records
+                    .iter()
                     .map(|r| r.throughput_tokens_per_second)
-                    .sum::<f32>() / strategy_records.len() as f32;
+                    .sum::<f32>()
+                    / strategy_records.len() as f32;
 
-                let avg_latency = strategy_records.iter()
+                let avg_latency = strategy_records
+                    .iter()
                     .map(|r| r.average_latency_ms)
-                    .sum::<f32>() / strategy_records.len() as f32;
+                    .sum::<f32>()
+                    / strategy_records.len() as f32;
 
                 // Score based on throughput and latency (adjustable weights)
                 let score = avg_throughput * 0.7 - avg_latency * 0.3;
@@ -471,12 +520,14 @@ impl BatchOptimizer {
 
         // Analyze optimal batch sizes
         let optimal_batch_size = if !history.is_empty() {
-            let size_performance: Vec<_> = history.iter()
+            let size_performance: Vec<_> = history
+                .iter()
                 .map(|r| (r.batch_size, r.throughput_tokens_per_second))
                 .collect();
 
             // Find batch size with best throughput
-            size_performance.iter()
+            size_performance
+                .iter()
                 .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
                 .map(|(size, _)| *size)
                 .unwrap_or(current_criteria.max_batch_size)

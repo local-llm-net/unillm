@@ -1,9 +1,9 @@
 //! Idefics Model V2 - HuggingFace Vision-Language Model with Cross-Attention
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(IdeficsConfig {
     vocab_size: usize = 32000,
@@ -74,23 +74,44 @@ impl Model for IdeficsModelV2 {
 
     fn new(config: IdeficsConfig) -> Result<Self> {
         let device = Device::CPU;
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
-        let lm_head = ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?;
+        let lm_head = ops_fn::zeros(
+            &[config.hidden_size, config.vocab_size],
+            DataType::Float32,
+            &device,
+        )?;
 
         let mut layers = Vec::with_capacity(config.num_hidden_layers);
         for _ in 0..config.num_hidden_layers {
             layers.push(IdeficsLayer::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, embed_tokens, layers, norm, lm_head })
+        Ok(Self {
+            config,
+            device,
+            embed_tokens,
+            layers,
+            norm,
+            lm_head,
+        })
     }
 
     fn from_weights(config: IdeficsConfig, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("model.embed_tokens.weight") { model.embed_tokens = w.clone(); }
-        if let Some(w) = weights.get("model.norm.weight") { model.norm = w.clone(); }
-        if let Some(w) = weights.get("lm_head.weight") { model.lm_head = ops_fn::transpose(w)?; }
+        if let Some(w) = weights.get("model.embed_tokens.weight") {
+            model.embed_tokens = w.clone();
+        }
+        if let Some(w) = weights.get("model.norm.weight") {
+            model.norm = w.clone();
+        }
+        if let Some(w) = weights.get("lm_head.weight") {
+            model.lm_head = ops_fn::transpose(w)?;
+        }
         Ok(model)
     }
 
@@ -98,10 +119,15 @@ impl Model for IdeficsModelV2 {
         match inputs {
             ModelInputs::Text { input_ids, .. } => {
                 let mut hidden = ops_fn::embedding(input_ids, &self.embed_tokens)?;
-                for layer in &self.layers { hidden = layer.forward(&hidden)?; }
+                for layer in &self.layers {
+                    hidden = layer.forward(&hidden)?;
+                }
                 hidden = ops_fn::rms_norm(&hidden, &self.norm, self.config.rms_norm_eps)?;
                 let logits = ops_fn::matmul(&hidden, &self.lm_head)?;
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("Idefics requires text input")),
         }
@@ -113,26 +139,46 @@ impl Model for IdeficsModelV2 {
         let mut tokens: Vec<u32> = tokenizer.encode(prompt);
 
         for _ in 0..config.max_new_tokens {
-            let input_ids = Tensor::from_i64_slice(&tokens.iter().map(|&t| t as i64).collect::<Vec<_>>(), &[1, tokens.len()], &self.device)?;
+            let input_ids = Tensor::from_i64_slice(
+                &tokens.iter().map(|&t| t as i64).collect::<Vec<_>>(),
+                &[1, tokens.len()],
+                &self.device,
+            )?;
             let outputs = self.forward(&ModelInputs::text(input_ids))?;
-            let logits = match outputs { ModelOutputs::Logits { logits, .. } => logits, _ => return Err(anyhow::anyhow!("Expected logits")) };
+            let logits = match outputs {
+                ModelOutputs::Logits { logits, .. } => logits,
+                _ => return Err(anyhow::anyhow!("Expected logits")),
+            };
 
             let logits_vec: Vec<f32> = logits.to_candle()?.flatten_all()?.to_vec1()?;
             let start = (tokens.len() - 1) * self.config.vocab_size;
-            let next_token = logits_vec[start..start + self.config.vocab_size].iter()
-                .enumerate().max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap()).map(|(i, _)| i as u32).unwrap_or(0);
+            let next_token = logits_vec[start..start + self.config.vocab_size]
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
+                .map(|(i, _)| i as u32)
+                .unwrap_or(0);
 
-            if next_token == config.eos_token_id { break; }
+            if next_token == config.eos_token_id {
+                break;
+            }
             tokens.push(next_token);
         }
 
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
     fn memory_requirements(&self) -> MemoryRequirements {
         let p = (self.config.vocab_size * self.config.hidden_size) * 4;
-        MemoryRequirements { gpu_memory: p, cpu_memory: p / 4, kv_cache_memory: p / 8, peak_memory: p * 2 }
+        MemoryRequirements {
+            gpu_memory: p,
+            cpu_memory: p / 4,
+            kv_cache_memory: p / 8,
+            peak_memory: p * 2,
+        }
     }
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.device = device.clone();
@@ -147,15 +193,47 @@ impl IdeficsLayer {
     fn new(config: &IdeficsConfig, device: &Device) -> Result<Self> {
         let head_dim = config.hidden_size / config.num_attention_heads;
         Ok(Self {
-            self_attn_q: ops_fn::zeros(&[config.hidden_size, config.num_attention_heads * head_dim], DataType::Float32, device)?,
-            self_attn_k: ops_fn::zeros(&[config.hidden_size, config.num_key_value_heads * head_dim], DataType::Float32, device)?,
-            self_attn_v: ops_fn::zeros(&[config.hidden_size, config.num_key_value_heads * head_dim], DataType::Float32, device)?,
-            self_attn_o: ops_fn::zeros(&[config.num_attention_heads * head_dim, config.hidden_size], DataType::Float32, device)?,
-            gate_proj: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            up_proj: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            down_proj: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            self_attn_q: ops_fn::zeros(
+                &[config.hidden_size, config.num_attention_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_k: ops_fn::zeros(
+                &[config.hidden_size, config.num_key_value_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_v: ops_fn::zeros(
+                &[config.hidden_size, config.num_key_value_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            self_attn_o: ops_fn::zeros(
+                &[config.num_attention_heads * head_dim, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            gate_proj: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            up_proj: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            down_proj: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             input_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
-            post_attention_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
+            post_attention_layernorm: ops_fn::zeros(
+                &[config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             num_kv_heads: config.num_key_value_heads,
             head_dim,
@@ -169,29 +247,74 @@ impl IdeficsLayer {
         let residual = hidden_states.clone();
         let hidden = ops_fn::rms_norm(hidden_states, &self.input_layernorm, 1e-5)?;
 
-        let q = ops_fn::matmul(&hidden, &self.self_attn_q)?.to_candle()?.reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = ops_fn::matmul(&hidden, &self.self_attn_k)?.to_candle()?.reshape(&[batch_size, seq_len, self.num_kv_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = ops_fn::matmul(&hidden, &self.self_attn_v)?.to_candle()?.reshape(&[batch_size, seq_len, self.num_kv_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = ops_fn::matmul(&hidden, &self.self_attn_q)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = ops_fn::matmul(&hidden, &self.self_attn_k)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_kv_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = ops_fn::matmul(&hidden, &self.self_attn_v)?
+            .to_candle()?
+            .reshape(&[batch_size, seq_len, self.num_kv_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let num_groups = self.num_heads / self.num_kv_heads;
         let (k, v) = if num_groups > 1 {
-            (k.unsqueeze(2)?.broadcast_as(&[batch_size, self.num_kv_heads, num_groups, seq_len, self.head_dim])?.reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?,
-             v.unsqueeze(2)?.broadcast_as(&[batch_size, self.num_kv_heads, num_groups, seq_len, self.head_dim])?.reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?)
-        } else { (k, v) };
+            (
+                k.unsqueeze(2)?
+                    .broadcast_as(&[
+                        batch_size,
+                        self.num_kv_heads,
+                        num_groups,
+                        seq_len,
+                        self.head_dim,
+                    ])?
+                    .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?,
+                v.unsqueeze(2)?
+                    .broadcast_as(&[
+                        batch_size,
+                        self.num_kv_heads,
+                        num_groups,
+                        seq_len,
+                        self.head_dim,
+                    ])?
+                    .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?,
+            )
+        } else {
+            (k, v)
+        };
 
         let scale = (self.head_dim as f32).powf(-0.5);
         let scores = (q.contiguous()?.matmul(&k.transpose(2, 3)?.contiguous()?)? * (scale as f64))?;
         let device = scores.device();
-        let mask = { let mut m = vec![0.0f32; seq_len * seq_len]; for i in 0..seq_len { for j in (i+1)..seq_len { m[i*seq_len+j] = f32::NEG_INFINITY; } } candle_core::Tensor::from_vec(m, &[1,1,seq_len,seq_len], device)? };
-        let attn = candle_nn::ops::softmax_last_dim(&scores.broadcast_add(&mask)?)?.matmul(&v.contiguous()?)?
-            .transpose(1, 2)?.reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
-        let hidden = ops_fn::add(&residual, &ops_fn::matmul(&Tensor::from_candle(attn), &self.self_attn_o)?)?;
+        let mask = {
+            let mut m = vec![0.0f32; seq_len * seq_len];
+            for i in 0..seq_len {
+                for j in (i + 1)..seq_len {
+                    m[i * seq_len + j] = f32::NEG_INFINITY;
+                }
+            }
+            candle_core::Tensor::from_vec(m, &[1, 1, seq_len, seq_len], device)?
+        };
+        let attn = candle_nn::ops::softmax_last_dim(&scores.broadcast_add(&mask)?)?
+            .matmul(&v.contiguous()?)?
+            .transpose(1, 2)?
+            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let hidden = ops_fn::add(
+            &residual,
+            &ops_fn::matmul(&Tensor::from_candle(attn), &self.self_attn_o)?,
+        )?;
 
         let residual = hidden.clone();
         let hidden = ops_fn::rms_norm(&hidden, &self.post_attention_layernorm, 1e-5)?;
         let gate = ops_fn::silu(&ops_fn::matmul(&hidden, &self.gate_proj)?)?;
         let up = ops_fn::matmul(&hidden, &self.up_proj)?;
-        ops_fn::add(&residual, &ops_fn::matmul(&ops_fn::mul(&gate, &up)?, &self.down_proj)?)
+        ops_fn::add(
+            &residual,
+            &ops_fn::matmul(&ops_fn::mul(&gate, &up)?, &self.down_proj)?,
+        )
     }
 }
 
@@ -201,9 +324,24 @@ mod tests {
 
     #[test]
     fn test_idefics_forward() {
-        let config = IdeficsConfig { vocab_size: 100, hidden_size: 32, intermediate_size: 128, num_hidden_layers: 1, num_attention_heads: 2, num_key_value_heads: 2, ..Default::default() };
+        let config = IdeficsConfig {
+            vocab_size: 100,
+            hidden_size: 32,
+            intermediate_size: 128,
+            num_hidden_layers: 1,
+            num_attention_heads: 2,
+            num_key_value_heads: 2,
+            ..Default::default()
+        };
         let model = IdeficsModelV2::new(config).unwrap();
-        let outputs = model.forward(&ModelInputs::text(ops_fn::zeros(&[1, 4], DataType::Int64, &Device::CPU).unwrap())).unwrap();
-        match outputs { ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[1, 4, 100]), _ => panic!() }
+        let outputs = model
+            .forward(&ModelInputs::text(
+                ops_fn::zeros(&[1, 4], DataType::Int64, &Device::CPU).unwrap(),
+            ))
+            .unwrap();
+        match outputs {
+            ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[1, 4, 100]),
+            _ => panic!(),
+        }
     }
 }

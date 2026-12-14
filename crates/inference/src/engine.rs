@@ -1,9 +1,8 @@
-use crate::{
-    InferenceRequest, InferenceResponse, ResponseStream, StreamSender,
-    BatchProcessor, BatchOptimizer, InferenceMetrics, PerformanceCollector,
-    types::*,
-};
 use crate::InferenceEngine;
+use crate::{
+    types::*, BatchOptimizer, BatchProcessor, InferenceMetrics, InferenceRequest,
+    InferenceResponse, PerformanceCollector, ResponseStream, StreamSender,
+};
 use async_trait::async_trait;
 use futures::future::join_all;
 use runtime::model_core::{GenerationConfig, ModelRunner};
@@ -103,12 +102,16 @@ impl RequestQueue {
 
         // Check for timeout before queueing
         if request.is_expired() {
-            return Err(InferenceError::Timeout("Request expired before processing".to_string()));
+            return Err(InferenceError::Timeout(
+                "Request expired before processing".to_string(),
+            ));
         }
 
         // Insert in priority order
         let priority = request.metadata.priority;
-        let insert_pos = self.pending.iter()
+        let insert_pos = self
+            .pending
+            .iter()
             .position(|r| r.metadata.priority < priority)
             .unwrap_or(self.pending.len());
 
@@ -142,11 +145,16 @@ impl RequestQueue {
 
         // Remove stale processing entries (should be handled by timeout, but cleanup anyway)
         let now = Instant::now();
-        self.processing.retain(|_, started| now.duration_since(*started) < Duration::from_secs(600));
+        self.processing
+            .retain(|_, started| now.duration_since(*started) < Duration::from_secs(600));
     }
 
     fn stats(&self) -> (usize, usize, usize) {
-        (self.pending.len(), self.processing.len(), self.completed.len())
+        (
+            self.pending.len(),
+            self.processing.len(),
+            self.completed.len(),
+        )
     }
 }
 
@@ -158,7 +166,6 @@ impl UniLLMInferenceEngine {
         kv_cache: Arc<kv::HybridKVCache>,
         scheduler: Arc<scheduler::IntelligentScheduler>,
     ) -> InferenceResult<Self> {
-
         // Initialize processing components with default config
         let config = EngineConfig::default();
         let batch_processor = Arc::new(BatchProcessor::new(config.batch_config.clone()));
@@ -198,13 +205,7 @@ impl UniLLMInferenceEngine {
         tokenizer: Tokenizer,
         max_concurrent_requests: usize,
     ) -> InferenceResult<Self> {
-        let kv_cache = Arc::new(kv::HybridKVCache::new(
-            10000,
-            100000,
-            16,
-            16,
-            0x0,
-        ));
+        let kv_cache = Arc::new(kv::HybridKVCache::new(10000, 100000, 16, 16, 0x0));
 
         let scheduler = Arc::new(
             scheduler::IntelligentScheduler::new_cpu(max_concurrent_requests)
@@ -242,7 +243,9 @@ impl UniLLMInferenceEngine {
     pub async fn start(&self) -> InferenceResult<()> {
         let mut running = self.running.write().await;
         if *running {
-            return Err(InferenceError::Internal("Engine already running".to_string()));
+            return Err(InferenceError::Internal(
+                "Engine already running".to_string(),
+            ));
         }
         *running = true;
         drop(running);
@@ -288,21 +291,29 @@ impl UniLLMInferenceEngine {
     }
 
     /// Process a single request with streaming support
-    async fn process_request_internal(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+    async fn process_request_internal(
+        &self,
+        request: InferenceRequest,
+    ) -> InferenceResult<InferenceResponse> {
         let request_id = request.request_id;
         let start_time = Instant::now();
 
         // Apply timeout
-        let processing_timeout = request.metadata.timeout.unwrap_or(self.config.request_timeout);
+        let processing_timeout = request
+            .metadata
+            .timeout
+            .unwrap_or(self.config.request_timeout);
 
         let result = timeout(processing_timeout, async {
             // Acquire semaphore permit
-            let _permit = self.request_semaphore.acquire().await
-                .map_err(|_| InferenceError::Internal("Failed to acquire processing permit".to_string()))?;
+            let _permit = self.request_semaphore.acquire().await.map_err(|_| {
+                InferenceError::Internal("Failed to acquire processing permit".to_string())
+            })?;
 
             // Process the request through the pipeline
             self.execute_inference_pipeline(request).await
-        }).await;
+        })
+        .await;
 
         // Update metrics
         let processing_time = start_time.elapsed();
@@ -317,36 +328,51 @@ impl UniLLMInferenceEngine {
             Err(_) => {
                 // Mark as completed in queue
                 self.request_queue.write().await.mark_completed(request_id);
-                Err(InferenceError::Timeout("Request processing timeout".to_string()))
+                Err(InferenceError::Timeout(
+                    "Request processing timeout".to_string(),
+                ))
             }
         }
     }
 
     /// Execute the complete inference pipeline
-    async fn execute_inference_pipeline(&self, request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+    async fn execute_inference_pipeline(
+        &self,
+        request: InferenceRequest,
+    ) -> InferenceResult<InferenceResponse> {
         let request_id = request.request_id;
 
         // Step 1: Analyze request for cache opportunities
         let cache_analysis = self.analyze_cache_opportunities(&request).await?;
 
         // Step 2: Schedule execution with cache-aware optimization
-        let schedule_info = self.scheduler.schedule_request(&scheduler::InferenceRequest {
-            prompt: request.prompt.clone(),
-            max_tokens: request.sampling_params.max_tokens.unwrap_or(100),
-        }, &kv::CacheAnalysis {
-            hit_probability: cache_analysis.hit_probability as f64,
-            shared_prefix_length: cache_analysis.prefix_length,
-            optimal_tier: kv::CacheTier::L1Radix,
-        })
+        let schedule_info = self
+            .scheduler
+            .schedule_request(
+                &scheduler::InferenceRequest {
+                    prompt: request.prompt.clone(),
+                    max_tokens: request.sampling_params.max_tokens.unwrap_or(100),
+                },
+                &kv::CacheAnalysis {
+                    hit_probability: cache_analysis.hit_probability as f64,
+                    shared_prefix_length: cache_analysis.prefix_length,
+                    optimal_tier: kv::CacheTier::L1Radix,
+                },
+            )
             .map_err(|e| InferenceError::Internal(format!("Scheduling failed: {}", e)))?;
 
         // Step 3: Execute inference with optimized kernels
-        let generation_result = self.execute_generation(&request, &ScheduleInfo {
-            gpu_id: schedule_info.gpu_id,
-            memory_pressure: schedule_info.memory_pressure,
-            batch_position: schedule_info.batch_position,
-            estimated_latency: schedule_info.estimated_latency,
-        }).await?;
+        let generation_result = self
+            .execute_generation(
+                &request,
+                &ScheduleInfo {
+                    gpu_id: schedule_info.gpu_id,
+                    memory_pressure: schedule_info.memory_pressure,
+                    batch_position: schedule_info.batch_position,
+                    estimated_latency: schedule_info.estimated_latency,
+                },
+            )
+            .await?;
 
         // Step 4: Build final response
         let response = self.build_response(request_id, generation_result).await?;
@@ -358,7 +384,10 @@ impl UniLLMInferenceEngine {
     }
 
     /// Analyze cache opportunities for a request
-    async fn analyze_cache_opportunities(&self, request: &InferenceRequest) -> InferenceResult<CacheAnalysis> {
+    async fn analyze_cache_opportunities(
+        &self,
+        request: &InferenceRequest,
+    ) -> InferenceResult<CacheAnalysis> {
         let cache_key = request.generate_cache_key();
 
         // Check for prefix matches in hybrid cache
@@ -377,7 +406,11 @@ impl UniLLMInferenceEngine {
     }
 
     /// Execute generation with the loaded model
-    async fn execute_generation(&self, request: &InferenceRequest, _schedule_info: &ScheduleInfo) -> InferenceResult<GenerationResult> {
+    async fn execute_generation(
+        &self,
+        request: &InferenceRequest,
+        _schedule_info: &ScheduleInfo,
+    ) -> InferenceResult<GenerationResult> {
         let generation_start = Instant::now();
 
         let max_tokens = request.sampling_params.max_tokens.unwrap_or(100);
@@ -413,7 +446,10 @@ impl UniLLMInferenceEngine {
                 generated_tokens = tokens;
             }
             Err(e) => {
-                return Err(InferenceError::ProcessingFailed(format!("Model generation failed: {}", e)));
+                return Err(InferenceError::ProcessingFailed(format!(
+                    "Model generation failed: {}",
+                    e
+                )));
             }
         }
 
@@ -448,11 +484,19 @@ impl UniLLMInferenceEngine {
     }
 
     /// Build final response from generation result
-    async fn build_response(&self, request_id: RequestId, generation: GenerationResult) -> InferenceResult<InferenceResponse> {
+    async fn build_response(
+        &self,
+        request_id: RequestId,
+        generation: GenerationResult,
+    ) -> InferenceResult<InferenceResponse> {
         Ok(InferenceResponse {
             request_id,
             text: generation.text,
-            tokens: if generation.tokens.is_empty() { None } else { Some(generation.tokens) },
+            tokens: if generation.tokens.is_empty() {
+                None
+            } else {
+                Some(generation.tokens)
+            },
             stats: generation.stats,
             metadata: crate::response::ResponseMetadata {
                 model_name: self.config.model_config.model_name.clone(),
@@ -465,13 +509,13 @@ impl UniLLMInferenceEngine {
                     cached_tokens: 0,
                     cache_tier: "L1".to_string(),
                     prefix_cached: true,
-                    hit_rate: 0.5
+                    hit_rate: 0.5,
                 },
                 resource_usage: crate::response::ResourceUsage {
                     gpu_memory_mb: 1024.0,
                     gpu_utilization: 85.0,
                     peak_memory_mb: 1200.0,
-                    energy_consumption: Some(15.5)
+                    energy_consumption: Some(15.5),
                 },
             },
             finished: true,
@@ -576,7 +620,10 @@ impl UniLLMInferenceEngine {
 
 #[async_trait]
 impl InferenceEngine for UniLLMInferenceEngine {
-    async fn process_request(&self, mut request: InferenceRequest) -> InferenceResult<InferenceResponse> {
+    async fn process_request(
+        &self,
+        mut request: InferenceRequest,
+    ) -> InferenceResult<InferenceResponse> {
         // Check if engine is running
         if !self.is_running().await {
             return Err(InferenceError::Internal("Engine not running".to_string()));
@@ -592,13 +639,17 @@ impl InferenceEngine for UniLLMInferenceEngine {
         self.process_request_internal(request).await
     }
 
-    async fn process_batch(&self, requests: Vec<InferenceRequest>) -> InferenceResult<Vec<InferenceResponse>> {
+    async fn process_batch(
+        &self,
+        requests: Vec<InferenceRequest>,
+    ) -> InferenceResult<Vec<InferenceResponse>> {
         if !self.is_running().await {
             return Err(InferenceError::Internal("Engine not running".to_string()));
         }
 
         // Process all requests concurrently
-        let futures = requests.into_iter()
+        let futures = requests
+            .into_iter()
             .map(|request| self.process_request(request))
             .collect::<Vec<_>>();
 
@@ -664,7 +715,7 @@ struct CacheAnalysis {
 #[derive(Debug, Clone)]
 struct ScheduleInfo {
     gpu_id: usize,
-    memory_pressure: f32,  // Temporarily use f32 instead of kernels::MemoryPressureLevel
+    memory_pressure: f32, // Temporarily use f32 instead of kernels::MemoryPressureLevel
     batch_position: Option<usize>,
     estimated_latency: Duration,
 }

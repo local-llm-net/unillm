@@ -114,7 +114,10 @@ impl InferenceBackend for UniLLMBackend {
         let shape = logits_candle.dims();
         let seq_len = if shape.len() == 3 { shape[1] } else { shape[0] };
         let last_logits = if shape.len() == 3 {
-            logits_candle.narrow(1, seq_len - 1, 1)?.squeeze(1)?.squeeze(0)?
+            logits_candle
+                .narrow(1, seq_len - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?
         } else {
             logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
         };
@@ -138,7 +141,9 @@ impl InferenceBackend for UniLLMBackend {
                 output_text: String::new(),
                 tokens_generated: 0,
                 prompt_tokens,
-                time_to_first_token_ms: first_token_time.map(|t| t.as_secs_f64() * 1000.0).unwrap_or(0.0),
+                time_to_first_token_ms: first_token_time
+                    .map(|t| t.as_secs_f64() * 1000.0)
+                    .unwrap_or(0.0),
                 total_time_ms: total_time.as_secs_f64() * 1000.0,
             });
         }
@@ -149,11 +154,7 @@ impl InferenceBackend for UniLLMBackend {
         // Generate tokens one at a time using cache
         for _ in 1..max_tokens {
             // Create input tensor for SINGLE new token
-            let input_tensor = Tensor::from_i64_slice(
-                &[next_token as i64],
-                &[1, 1],
-                &self.device
-            )?;
+            let input_tensor = Tensor::from_i64_slice(&[next_token as i64], &[1, 1], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,

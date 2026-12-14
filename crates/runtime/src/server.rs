@@ -11,7 +11,7 @@
 //! - Proper stop sequence checking during generation
 
 use crate::model_core::GenerationConfig;
-use crate::service::{InferenceService, FinishReason};
+use crate::service::{FinishReason, InferenceService};
 
 use axum::{
     extract::State,
@@ -34,7 +34,14 @@ use tokio_util::sync::CancellationToken;
 /// The binary layer implements this using UniLLMInferenceEngine.
 #[async_trait::async_trait]
 pub trait EngineProcessor: Send + Sync {
-    async fn process(&self, prompt: String, max_tokens: usize, temperature: f32, top_p: f32, repetition_penalty: f32) -> Result<EngineOutput, String>;
+    async fn process(
+        &self,
+        prompt: String,
+        max_tokens: usize,
+        temperature: f32,
+        top_p: f32,
+        repetition_penalty: f32,
+    ) -> Result<EngineOutput, String>;
 }
 
 /// Output from an engine-powered generation
@@ -254,10 +261,18 @@ pub struct CompletionRequest {
     pub stop: Option<Vec<String>>,
 }
 
-fn default_max_tokens() -> usize { 128 }
-fn default_temperature() -> f32 { 0.8 }
-fn default_top_p() -> f32 { 0.95 }
-fn default_rep_penalty() -> f32 { 1.0 }
+fn default_max_tokens() -> usize {
+    128
+}
+fn default_temperature() -> f32 {
+    0.8
+}
+fn default_top_p() -> f32 {
+    0.95
+}
+fn default_rep_penalty() -> f32 {
+    1.0
+}
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ApiChatMessage {
@@ -438,7 +453,11 @@ fn finish_reason_str(reason: &FinishReason) -> String {
         FinishReason::Stop => "stop".to_string(),
         FinishReason::Length => "length".to_string(),
         FinishReason::StopSequence(seq) => {
-            if seq.is_empty() { "stop".to_string() } else { seq.clone() }
+            if seq.is_empty() {
+                "stop".to_string()
+            } else {
+                seq.clone()
+            }
         }
     }
 }
@@ -461,7 +480,7 @@ async fn chat_completions(
     let prompt = state.service.render_chat(&messages);
     let prompt_tokens = state.service.encode_prompt(&prompt, true, false);
 
-        let gen_config = state.service.make_gen_config(
+    let gen_config = state.service.make_gen_config(
         req.max_tokens,
         req.temperature,
         req.top_p,
@@ -538,7 +557,7 @@ async fn completions(
 
     let prompt_tokens = state.service.encode_prompt(&req.prompt, true, false);
 
-        let gen_config = state.service.make_gen_config(
+    let gen_config = state.service.make_gen_config(
         req.max_tokens,
         req.temperature,
         req.top_p,
@@ -643,7 +662,13 @@ async fn engine_generate(
     };
 
     let output = engine
-        .process(req.prompt, req.max_tokens, req.temperature, req.top_p, req.repetition_penalty)
+        .process(
+            req.prompt,
+            req.max_tokens,
+            req.temperature,
+            req.top_p,
+            req.repetition_penalty,
+        )
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
@@ -848,11 +873,7 @@ enum StreamEvent {
 /// Listens for SIGTERM/SIGINT and gracefully drains in-flight requests
 /// before shutting down. The cancellation token can also be triggered
 /// programmatically.
-pub async fn start_server(
-    state: SharedState,
-    host: &str,
-    port: u16,
-) -> anyhow::Result<()> {
+pub async fn start_server(state: SharedState, host: &str, port: u16) -> anyhow::Result<()> {
     let config = state.config.clone();
     start_server_with_config(state, host, port, config.request_timeout_secs).await
 }

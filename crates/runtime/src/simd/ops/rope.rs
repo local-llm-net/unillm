@@ -22,13 +22,7 @@ pub fn apply_rope(
 }
 
 /// Apply RoPE to Q only
-pub fn apply_rope_q(
-    q: &mut [f32],
-    cos: &[f32],
-    sin: &[f32],
-    head_dim: usize,
-    num_heads: usize,
-) {
+pub fn apply_rope_q(q: &mut [f32], cos: &[f32], sin: &[f32], head_dim: usize, num_heads: usize) {
     let half_dim = head_dim / 2;
 
     for head in 0..num_heads {

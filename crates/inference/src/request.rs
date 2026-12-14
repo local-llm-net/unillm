@@ -1,4 +1,6 @@
-use crate::types::{RequestId, SamplingParams, ExecutionContext, RequestPriority, AttentionMechanism};
+use crate::types::{
+    AttentionMechanism, ExecutionContext, RequestId, RequestPriority, SamplingParams,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -28,7 +30,7 @@ pub struct InferenceRequest {
 /// Chat message for conversation-based models
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
-    pub role: String,  // "system", "user", "assistant"
+    pub role: String, // "system", "user", "assistant"
     pub content: String,
     pub name: Option<String>,
 }
@@ -114,7 +116,8 @@ impl RequestBuilder {
 
         // Convert messages to a simple prompt for now
         // In a real implementation, this would use the model's chat template
-        let prompt = messages.iter()
+        let prompt = messages
+            .iter()
             .map(|msg| format!("{}: {}", msg.role, msg.content))
             .collect::<Vec<_>>()
             .join("\n");
@@ -257,7 +260,11 @@ impl InferenceRequest {
     pub fn estimated_complexity(&self) -> f32 {
         let prompt_length = self.prompt.len() as f32;
         let max_tokens = self.sampling_params.max_tokens.unwrap_or(100) as f32;
-        let temperature_factor = if self.sampling_params.temperature > 1.0 { 1.2 } else { 1.0 };
+        let temperature_factor = if self.sampling_params.temperature > 1.0 {
+            1.2
+        } else {
+            1.0
+        };
 
         // Simple complexity estimation based on prompt length and generation parameters
         (prompt_length + max_tokens) * temperature_factor

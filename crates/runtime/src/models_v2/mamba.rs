@@ -8,21 +8,21 @@
 //!
 //! Supports: Mamba-130M, Mamba-370M, Mamba-790M, Mamba-1.4B, Mamba-2.8B
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 /// Mamba model configuration using the model_config macro
 model_config!(MambaConfig {
     vocab_size: usize = 50280,
-    hidden_size: usize = 768,       // d_model
-    num_hidden_layers: usize = 24,  // n_layer
-    d_state: usize = 16,            // State dimension for SSM
-    d_conv: usize = 4,              // Convolution kernel size
-    expand: usize = 2,              // Expansion factor for d_inner
-    dt_rank: usize = 0,             // Delta time rank (0 = auto: ceil(d_model/16))
-    d_inner: usize = 0,             // Inner dimension (0 = auto: d_model * expand)
+    hidden_size: usize = 768,      // d_model
+    num_hidden_layers: usize = 24, // n_layer
+    d_state: usize = 16,           // State dimension for SSM
+    d_conv: usize = 4,             // Convolution kernel size
+    expand: usize = 2,             // Expansion factor for d_inner
+    dt_rank: usize = 0,            // Delta time rank (0 = auto: ceil(d_model/16))
+    d_inner: usize = 0,            // Inner dimension (0 = auto: d_model * expand)
     dt_scale: f32 = 1.0,
     dt_min: f32 = 0.001,
     dt_max: f32 = 0.1,
@@ -92,14 +92,14 @@ pub struct MambaModelV2 {
 pub struct MambaBackbone {
     embeddings: Tensor,
     layers: Vec<MambaBlock>,
-    norm_f: Tensor,  // Final layer norm
+    norm_f: Tensor, // Final layer norm
     config: MambaConfig,
 }
 
 /// Single Mamba block (pre-norm + mixer + residual)
 pub struct MambaBlock {
     mixer: MambaMixer,
-    norm: Tensor,  // Pre-norm weights
+    norm: Tensor, // Pre-norm weights
     config: MambaConfig,
 }
 
@@ -113,16 +113,16 @@ pub struct MambaMixer {
     conv1d_bias: Option<Tensor>,
 
     // State-space parameter projections
-    x_proj: Tensor,      // Projects to dt_rank + 2*d_state (for delta, B, C)
-    dt_proj: Tensor,     // Projects delta from dt_rank to d_inner
+    x_proj: Tensor,  // Projects to dt_rank + 2*d_state (for delta, B, C)
+    dt_proj: Tensor, // Projects delta from dt_rank to d_inner
     dt_proj_bias: Option<Tensor>,
 
     // SSM parameters
-    a_log: Tensor,       // Log of state transition matrix A [d_inner, d_state]
-    d: Tensor,           // Skip connection parameter [d_inner]
+    a_log: Tensor, // Log of state transition matrix A [d_inner, d_state]
+    d: Tensor,     // Skip connection parameter [d_inner]
 
     // Output projection
-    out_proj: Tensor,    // Projects d_inner back to d_model
+    out_proj: Tensor, // Projects d_inner back to d_model
 
     // Dimensions
     d_inner: usize,
@@ -148,12 +148,25 @@ impl Model for MambaModelV2 {
         let backbone = MambaBackbone::new(&config, &device)?;
         let lm_head = if config.tie_embeddings {
             // Will share with backbone.embeddings during forward
-            ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?
+            ops_fn::zeros(
+                &[config.vocab_size, config.hidden_size],
+                DataType::Float32,
+                &device,
+            )?
         } else {
-            ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?
+            ops_fn::zeros(
+                &[config.hidden_size, config.vocab_size],
+                DataType::Float32,
+                &device,
+            )?
         };
 
-        Ok(Self { config, device, backbone, lm_head })
+        Ok(Self {
+            config,
+            device,
+            backbone,
+            lm_head,
+        })
     }
 
     fn from_weights(config: MambaConfig, weights: ModelWeights) -> Result<Self> {
@@ -186,7 +199,7 @@ impl Model for MambaModelV2 {
 
         Ok(ModelOutputs::Logits {
             logits,
-            hidden_states: Some(hidden_states)
+            hidden_states: Some(hidden_states),
         })
     }
 
@@ -207,8 +220,16 @@ impl Model for MambaModelV2 {
         let mut layer_states: Vec<MambaState> = Vec::new();
         for _ in 0..self.config.num_hidden_layers {
             layer_states.push(MambaState {
-                h: ops_fn::zeros(&[batch_size, d_inner, d_state], DataType::Float32, &self.device)?,
-                conv_cache: ops_fn::zeros(&[batch_size, d_inner, d_conv - 1], DataType::Float32, &self.device)?,
+                h: ops_fn::zeros(
+                    &[batch_size, d_inner, d_state],
+                    DataType::Float32,
+                    &self.device,
+                )?,
+                conv_cache: ops_fn::zeros(
+                    &[batch_size, d_inner, d_conv - 1],
+                    DataType::Float32,
+                    &self.device,
+                )?,
             });
         }
 
@@ -217,7 +238,8 @@ impl Model for MambaModelV2 {
         for &token in &tokens[..tokens.len().saturating_sub(1)] {
             let input_tensor = Tensor::from_i64_slice(&[token as i64], &[1, 1], &self.device)?;
             // Process through backbone with state update
-            self.backbone.forward_with_state(&input_tensor, &mut layer_states)?;
+            self.backbone
+                .forward_with_state(&input_tensor, &mut layer_states)?;
         }
 
         // 4. Generation loop
@@ -227,7 +249,9 @@ impl Model for MambaModelV2 {
             let input_tensor = Tensor::from_i64_slice(&[last_token as i64], &[1, 1], &self.device)?;
 
             // Forward with state
-            let hidden_states = self.backbone.forward_with_state(&input_tensor, &mut layer_states)?;
+            let hidden_states = self
+                .backbone
+                .forward_with_state(&input_tensor, &mut layer_states)?;
 
             // Apply lm_head
             let logits = if self.config.tie_embeddings {
@@ -254,14 +278,13 @@ impl Model for MambaModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 // Softmax
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -305,14 +328,17 @@ impl Model for MambaModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
         let d_inner = self.config.effective_d_inner();
-        let param_size = (self.config.vocab_size * self.config.hidden_size +
-                         self.config.num_hidden_layers * (
-                             // in_proj
-                             self.config.hidden_size * d_inner * 2 +
+        let param_size = (self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * (
+                    // in_proj
+                    self.config.hidden_size * d_inner * 2 +
                              // conv1d
                              d_inner * self.config.d_conv +
                              // x_proj
@@ -323,11 +349,13 @@ impl Model for MambaModelV2 {
                              d_inner * self.config.d_state + d_inner +
                              // out_proj
                              d_inner * self.config.hidden_size
-                         )) * 4;
+                ))
+            * 4;
 
         // State memory: h [batch, d_inner, d_state] + conv_cache [batch, d_inner, d_conv-1]
-        let state_size = self.config.num_hidden_layers *
-            (d_inner * self.config.d_state + d_inner * (self.config.d_conv - 1)) * 4;
+        let state_size = self.config.num_hidden_layers
+            * (d_inner * self.config.d_state + d_inner * (self.config.d_conv - 1))
+            * 4;
 
         MemoryRequirements {
             gpu_memory: param_size,
@@ -349,7 +377,11 @@ impl Model for MambaModelV2 {
 
 impl MambaBackbone {
     fn new(config: &MambaConfig, device: &Device) -> Result<Self> {
-        let embeddings = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, device)?;
+        let embeddings = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
         let norm_f = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         let mut layers = Vec::new();
@@ -357,7 +389,12 @@ impl MambaBackbone {
             layers.push(MambaBlock::new(config, device)?);
         }
 
-        Ok(Self { embeddings, layers, norm_f, config: config.clone() })
+        Ok(Self {
+            embeddings,
+            layers,
+            norm_f,
+            config: config.clone(),
+        })
     }
 
     fn forward(&self, input_ids: &Tensor, states: Option<&mut Vec<MambaState>>) -> Result<Tensor> {
@@ -368,7 +405,8 @@ impl MambaBackbone {
         match states {
             Some(layer_states) => {
                 for (i, layer) in self.layers.iter().enumerate() {
-                    hidden_states = layer.forward_with_state(&hidden_states, &mut layer_states[i])?;
+                    hidden_states =
+                        layer.forward_with_state(&hidden_states, &mut layer_states[i])?;
                 }
             }
             None => {
@@ -382,24 +420,35 @@ impl MambaBackbone {
         if self.config.rms_norm {
             ops_fn::rms_norm(&hidden_states, &self.norm_f, self.config.layer_norm_epsilon)
         } else {
-            ops_fn::layer_norm(&hidden_states, &self.norm_f, None, self.config.layer_norm_epsilon)
+            ops_fn::layer_norm(
+                &hidden_states,
+                &self.norm_f,
+                None,
+                self.config.layer_norm_epsilon,
+            )
         }
     }
 
-    fn forward_with_state(&self, input_ids: &Tensor, states: &mut Vec<MambaState>) -> Result<Tensor> {
+    fn forward_with_state(
+        &self,
+        input_ids: &Tensor,
+        states: &mut Vec<MambaState>,
+    ) -> Result<Tensor> {
         self.forward(input_ids, Some(states))
     }
 
     fn load_weights(&mut self, weights: &ModelWeights) -> Result<()> {
         // Try different naming conventions
-        if let Some(w) = weights.get("backbone.embeddings.weight")
+        if let Some(w) = weights
+            .get("backbone.embeddings.weight")
             .or_else(|| weights.get("backbone.embedding.weight"))
             .or_else(|| weights.get("model.embed_tokens.weight"))
         {
             self.embeddings = w.clone();
         }
 
-        if let Some(w) = weights.get("backbone.norm_f.weight")
+        if let Some(w) = weights
+            .get("backbone.norm_f.weight")
             .or_else(|| weights.get("backbone.final_layernorm.weight"))
             .or_else(|| weights.get("model.norm.weight"))
         {
@@ -428,7 +477,11 @@ impl MambaBlock {
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
         let mixer = MambaMixer::new(config, device)?;
 
-        Ok(Self { mixer, norm, config: config.clone() })
+        Ok(Self {
+            mixer,
+            norm,
+            config: config.clone(),
+        })
     }
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
@@ -438,7 +491,12 @@ impl MambaBlock {
         let normalized = if self.config.rms_norm {
             ops_fn::rms_norm(hidden_states, &self.norm, self.config.layer_norm_epsilon)?
         } else {
-            ops_fn::layer_norm(hidden_states, &self.norm, None, self.config.layer_norm_epsilon)?
+            ops_fn::layer_norm(
+                hidden_states,
+                &self.norm,
+                None,
+                self.config.layer_norm_epsilon,
+            )?
         };
 
         // Mixer
@@ -455,7 +513,12 @@ impl MambaBlock {
         let normalized = if self.config.rms_norm {
             ops_fn::rms_norm(hidden_states, &self.norm, self.config.layer_norm_epsilon)?
         } else {
-            ops_fn::layer_norm(hidden_states, &self.norm, None, self.config.layer_norm_epsilon)?
+            ops_fn::layer_norm(
+                hidden_states,
+                &self.norm,
+                None,
+                self.config.layer_norm_epsilon,
+            )?
         };
 
         // Mixer with state
@@ -491,7 +554,11 @@ impl MambaMixer {
         let d_conv = config.d_conv;
 
         // in_proj: [d_model, 2 * d_inner] - projects to x and z branches
-        let in_proj = ops_fn::zeros(&[config.hidden_size, d_inner * 2], DataType::Float32, device)?;
+        let in_proj = ops_fn::zeros(
+            &[config.hidden_size, d_inner * 2],
+            DataType::Float32,
+            device,
+        )?;
 
         // conv1d: [d_inner, d_conv] - depthwise causal convolution
         let conv1d_weight = ops_fn::zeros(&[d_inner, d_conv], DataType::Float32, device)?;
@@ -667,7 +734,7 @@ impl MambaMixer {
 
             // Element-wise multiply with weights [d_inner, d_conv] and sum over d_conv
             let conv_out = window_t.broadcast_mul(&w_candle)?;
-            let summed = conv_out.sum(2)?;  // [B, d_inner]
+            let summed = conv_out.sum(2)?; // [B, d_inner]
 
             outputs.push(summed);
         }
@@ -690,7 +757,7 @@ impl MambaMixer {
     fn apply_conv1d_step(&self, x: &Tensor, state: &mut MambaState) -> Result<Tensor> {
         // x shape: [B, 1, d_inner]
         let x_candle = x.to_candle()?;
-        let x_squeezed = x_candle.squeeze(1)?;  // [B, d_inner]
+        let x_squeezed = x_candle.squeeze(1)?; // [B, d_inner]
 
         // Update conv cache: shift and append new x
         let cache_candle = state.conv_cache.to_candle()?;
@@ -702,7 +769,11 @@ impl MambaMixer {
                 cache_candle.narrow(2, 1, self.d_conv - 2)?
             } else {
                 // d_conv == 2, cache is [B, d_inner, 1], drop everything
-                candle_core::Tensor::zeros(&[cache_candle.dims()[0], self.d_inner, 0], cache_candle.dtype(), cache_candle.device())?
+                candle_core::Tensor::zeros(
+                    &[cache_candle.dims()[0], self.d_inner, 0],
+                    cache_candle.dtype(),
+                    cache_candle.device(),
+                )?
             };
 
             // Expand x to [B, d_inner, 1]
@@ -727,7 +798,7 @@ impl MambaMixer {
 
         // Element-wise multiply and sum
         let conv_out = full_window.broadcast_mul(&w_candle)?;
-        let result = conv_out.sum(2)?;  // [B, d_inner]
+        let result = conv_out.sum(2)?; // [B, d_inner]
 
         // Add bias
         let result = if let Some(ref bias) = self.conv1d_bias {
@@ -779,29 +850,33 @@ impl MambaMixer {
         let d_candle = self.d.to_candle()?;
 
         // Initialize hidden state h: [B, d_inner, d_state]
-        let mut h = candle_core::Tensor::zeros(&[batch_size, self.d_inner, self.d_state], candle_core::DType::F32, x_candle.device())?;
+        let mut h = candle_core::Tensor::zeros(
+            &[batch_size, self.d_inner, self.d_state],
+            candle_core::DType::F32,
+            x_candle.device(),
+        )?;
 
         let mut outputs = Vec::new();
 
         for t in 0..seq_len {
             // Get current timestep values
-            let x_t = x_candle.narrow(1, t, 1)?.squeeze(1)?;  // [B, d_inner]
-            let dt_t = dt.narrow(1, t, 1)?.squeeze(1)?;        // [B, d_inner]
-            let b_t = b.narrow(1, t, 1)?.squeeze(1)?;          // [B, d_state]
-            let c_t = c.narrow(1, t, 1)?.squeeze(1)?;          // [B, d_state]
+            let x_t = x_candle.narrow(1, t, 1)?.squeeze(1)?; // [B, d_inner]
+            let dt_t = dt.narrow(1, t, 1)?.squeeze(1)?; // [B, d_inner]
+            let b_t = b.narrow(1, t, 1)?.squeeze(1)?; // [B, d_state]
+            let c_t = c.narrow(1, t, 1)?.squeeze(1)?; // [B, d_state]
 
             // Discretize: A_bar = exp(dt * A), B_bar = dt * B
             // dt: [B, d_inner], A: [d_inner, d_state] -> dt_A: [B, d_inner, d_state]
-            let dt_expanded = dt_t.unsqueeze(2)?;  // [B, d_inner, 1]
+            let dt_expanded = dt_t.unsqueeze(2)?; // [B, d_inner, 1]
             let dt_a = dt_expanded.broadcast_mul(&a)?;
-            let a_bar = dt_a.exp()?;  // [B, d_inner, d_state]
+            let a_bar = dt_a.exp()?; // [B, d_inner, d_state]
 
             // B_bar = dt[:, :, None] * B[:, None, :]
-            let b_expanded = b_t.unsqueeze(1)?;  // [B, 1, d_state]
-            let dt_b = dt_expanded.broadcast_mul(&b_expanded)?;  // [B, d_inner, d_state]
+            let b_expanded = b_t.unsqueeze(1)?; // [B, 1, d_state]
+            let dt_b = dt_expanded.broadcast_mul(&b_expanded)?; // [B, d_inner, d_state]
 
             // x expanded for state update
-            let x_expanded = x_t.unsqueeze(2)?;  // [B, d_inner, 1]
+            let x_expanded = x_t.unsqueeze(2)?; // [B, d_inner, 1]
 
             // State update: h = A_bar * h + B_bar * x
             let ah = a_bar.mul(&h)?;
@@ -810,8 +885,8 @@ impl MambaMixer {
 
             // Output: y = (C @ h) + D * x
             // h: [B, d_inner, d_state], C: [B, d_state] -> y: [B, d_inner]
-            let c_expanded = c_t.unsqueeze(1)?;  // [B, 1, d_state]
-            let y_state = h.mul(&c_expanded.broadcast_as(h.dims())?)?.sum(2)?;  // [B, d_inner]
+            let c_expanded = c_t.unsqueeze(1)?; // [B, 1, d_state]
+            let y_state = h.mul(&c_expanded.broadcast_as(h.dims())?)?.sum(2)?; // [B, d_inner]
 
             // Add skip connection (broadcast multiply with D)
             let y_skip = x_t.broadcast_mul(&d_candle)?;
@@ -830,11 +905,11 @@ impl MambaMixer {
     fn selective_scan_step(&self, x: &Tensor, state: &mut MambaState) -> Result<Tensor> {
         // x shape: [B, 1, d_inner]
         let x_candle = x.to_candle()?;
-        let x_t = x_candle.squeeze(1)?;  // [B, d_inner]
+        let x_t = x_candle.squeeze(1)?; // [B, d_inner]
 
         // 1. Project to get delta, B, C
         let dbc = ops_fn::matmul(x, &self.x_proj)?;
-        let dbc_candle = dbc.to_candle()?.squeeze(1)?;  // [B, dt_rank + 2*d_state]
+        let dbc_candle = dbc.to_candle()?.squeeze(1)?; // [B, dt_rank + 2*d_state]
 
         let dt_raw = dbc_candle.narrow(1, 0, self.dt_rank)?;
         let b_t = dbc_candle.narrow(1, self.dt_rank, self.d_state)?;

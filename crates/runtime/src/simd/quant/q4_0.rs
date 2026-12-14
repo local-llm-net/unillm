@@ -153,7 +153,11 @@ mod tests {
         let x = [1.0f32; 32];
 
         let result = q4_0_dot_scalar(&block, &x);
-        assert!((result - 32.0).abs() < 1e-4, "Expected 32.0, got {}", result);
+        assert!(
+            (result - 32.0).abs() < 1e-4,
+            "Expected 32.0, got {}",
+            result
+        );
     }
 
     #[test]

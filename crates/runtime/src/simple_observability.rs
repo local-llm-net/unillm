@@ -2,19 +2,17 @@
 //!
 //! Zero-overhead metrics collection and monitoring with minimal dependencies.
 
+use once_cell::sync::Lazy;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::RwLock;
-use tracing::{info, warn, error, instrument, Span};
-use serde::{Deserialize, Serialize};
-use once_cell::sync::Lazy;
 use sysinfo::System;
+use tokio::sync::RwLock;
+use tracing::{error, info, instrument, warn, Span};
 
 /// Global metrics instance - zero overhead when disabled
-pub static METRICS: Lazy<Arc<SimpleMetrics>> = Lazy::new(|| {
-    Arc::new(SimpleMetrics::new())
-});
+pub static METRICS: Lazy<Arc<SimpleMetrics>> = Lazy::new(|| Arc::new(SimpleMetrics::new()));
 
 /// Simple atomic counter-based metrics system
 pub struct SimpleMetrics {
@@ -63,8 +61,8 @@ impl SimpleMetrics {
         // Initialize tracing
         use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-        let env_filter = EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| EnvFilter::new("info"));
+        let env_filter =
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
 
         tracing_subscriber::registry()
             .with(env_filter)
@@ -282,7 +280,9 @@ impl HealthMonitor {
                 .unwrap()
                 .as_secs(),
             cpu_usage_percent: self.system.global_cpu_usage(),
-            memory_usage_percent: (self.system.used_memory() as f32 / self.system.total_memory() as f32) * 100.0,
+            memory_usage_percent: (self.system.used_memory() as f32
+                / self.system.total_memory() as f32)
+                * 100.0,
             uptime_seconds: System::uptime(),
             gpu_available: self.check_gpu_availability(),
             memory_usage_bytes: self.system.used_memory(),
@@ -295,9 +295,9 @@ impl HealthMonitor {
     }
 
     fn check_gpu_availability(&self) -> bool {
-        std::env::var("CUDA_VISIBLE_DEVICES").is_ok() ||
-        std::path::Path::new("/dev/nvidia0").exists() ||
-        std::env::var("HIP_VISIBLE_DEVICES").is_ok()
+        std::env::var("CUDA_VISIBLE_DEVICES").is_ok()
+            || std::path::Path::new("/dev/nvidia0").exists()
+            || std::env::var("HIP_VISIBLE_DEVICES").is_ok()
     }
 }
 
@@ -318,7 +318,10 @@ impl Default for HealthStatus {
     fn default() -> Self {
         Self {
             status: "unknown".to_string(),
-            timestamp: SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(),
+            timestamp: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
             cpu_usage_percent: 0.0,
             memory_usage_percent: 0.0,
             uptime_seconds: 0,

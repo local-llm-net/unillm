@@ -81,7 +81,10 @@ async fn main() -> Result<()> {
 
     // Get file size
     let file_size = std::fs::metadata(&model_path)?.len();
-    println!("      Model size: {:.1} MB\n", file_size as f64 / (1024.0 * 1024.0));
+    println!(
+        "      Model size: {:.1} MB\n",
+        file_size as f64 / (1024.0 * 1024.0)
+    );
 
     // Create benchmark config
     let config = BenchmarkConfig {

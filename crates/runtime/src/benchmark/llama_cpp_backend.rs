@@ -112,10 +112,8 @@ impl InferenceBackend for LlamaCppBackend {
 
         for _ in 0..max_tokens {
             // Sample next token
-            let candidates = LlamaTokenDataArray::from_iter(
-                ctx.candidates_ith(batch.n_tokens() - 1),
-                false,
-            );
+            let candidates =
+                LlamaTokenDataArray::from_iter(ctx.candidates_ith(batch.n_tokens() - 1), false);
 
             // Greedy sampling - get top token
             let new_token_id = candidates

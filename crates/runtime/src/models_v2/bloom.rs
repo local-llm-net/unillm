@@ -5,10 +5,10 @@
 //! - No bias in attention projections
 //! - LayerNorm before attention
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(BLOOMConfig {
     vocab_size: usize = 250880,
@@ -79,8 +79,13 @@ impl Model for BLOOMModelV2 {
 
     fn new(config: BLOOMConfig) -> Result<Self> {
         let device = Device::CPU;
-        let word_embeddings = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
-        let word_embeddings_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
+        let word_embeddings = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
+        let word_embeddings_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
         let ln_f = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
         let lm_head = word_embeddings.clone();
 
@@ -89,16 +94,35 @@ impl Model for BLOOMModelV2 {
             layers.push(BLOOMLayer::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, word_embeddings, word_embeddings_layernorm, layers, ln_f, lm_head })
+        Ok(Self {
+            config,
+            device,
+            word_embeddings,
+            word_embeddings_layernorm,
+            layers,
+            ln_f,
+            lm_head,
+        })
     }
 
     fn from_weights(config: BLOOMConfig, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("transformer.word_embeddings.weight") { model.word_embeddings = w.clone(); model.lm_head = w.clone(); }
-        if let Some(w) = weights.get("transformer.word_embeddings_layernorm.weight") { model.word_embeddings_layernorm = w.clone(); }
-        if let Some(w) = weights.get("transformer.ln_f.weight") { model.ln_f = w.clone(); }
-        if let Some(w) = weights.get("lm_head.weight") { model.lm_head = w.clone(); }
-        for (i, layer) in model.layers.iter_mut().enumerate() { layer.load_weights(&weights, i)?; }
+        if let Some(w) = weights.get("transformer.word_embeddings.weight") {
+            model.word_embeddings = w.clone();
+            model.lm_head = w.clone();
+        }
+        if let Some(w) = weights.get("transformer.word_embeddings_layernorm.weight") {
+            model.word_embeddings_layernorm = w.clone();
+        }
+        if let Some(w) = weights.get("transformer.ln_f.weight") {
+            model.ln_f = w.clone();
+        }
+        if let Some(w) = weights.get("lm_head.weight") {
+            model.lm_head = w.clone();
+        }
+        for (i, layer) in model.layers.iter_mut().enumerate() {
+            layer.load_weights(&weights, i)?;
+        }
         Ok(model)
     }
 
@@ -106,7 +130,12 @@ impl Model for BLOOMModelV2 {
         match inputs {
             ModelInputs::Text { input_ids, .. } => {
                 let mut hidden = ops_fn::embedding(input_ids, &self.word_embeddings)?;
-                hidden = ops_fn::layer_norm(&hidden, &self.word_embeddings_layernorm, None, self.config.layer_norm_eps)?;
+                hidden = ops_fn::layer_norm(
+                    &hidden,
+                    &self.word_embeddings_layernorm,
+                    None,
+                    self.config.layer_norm_eps,
+                )?;
 
                 let seq_len = input_ids.shape()[1];
                 for layer in &self.layers {
@@ -126,7 +155,10 @@ impl Model for BLOOMModelV2 {
                 let logits_candle = logits_flat.reshape(&[batch, seq, self.config.vocab_size])?;
                 let logits = Tensor::from_candle(logits_candle);
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("BLOOM only supports text inputs")),
         }
@@ -141,41 +173,77 @@ impl Model for BLOOMModelV2 {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
             let input = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
             let outputs = self.forward(&ModelInputs::text(input))?;
-            let logits = match outputs { ModelOutputs::Logits { logits, .. } => logits, _ => return Err(anyhow::anyhow!("Expected logits")) };
+            let logits = match outputs {
+                ModelOutputs::Logits { logits, .. } => logits,
+                _ => return Err(anyhow::anyhow!("Expected logits")),
+            };
             let logits_candle = logits.to_candle()?;
-            let last = logits_candle.narrow(1, logits_candle.dims()[1] - 1, 1)?.squeeze(1)?.squeeze(0)?;
+            let last = logits_candle
+                .narrow(1, logits_candle.dims()[1] - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?;
             let logits_vec: Vec<f32> = last.to_vec1()?;
             let next = if config.do_sample && config.temperature > 0.0 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_v = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_v).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_v).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_v).exp() / exp_sum)
+                    .collect();
                 let mut rng = rand::thread_rng();
                 let r: f32 = rng.gen();
                 let mut cum = 0.0;
                 let mut s = 0u32;
-                for (i, &p) in probs.iter().enumerate() { cum += p; if r <= cum { s = i as u32; break; } }
+                for (i, &p) in probs.iter().enumerate() {
+                    cum += p;
+                    if r <= cum {
+                        s = i as u32;
+                        break;
+                    }
+                }
                 s
             } else {
-                logits_vec.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i as u32).unwrap_or(0)
+                logits_vec
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(0)
             };
-            if next == config.eos_token_id { break; }
+            if next == config.eos_token_id {
+                break;
+            }
             tokens.push(next);
         }
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
     fn memory_requirements(&self) -> MemoryRequirements {
-        let p = self.config.vocab_size * self.config.hidden_size + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
-        MemoryRequirements { gpu_memory: p * 4, cpu_memory: p, kv_cache_memory: 2 * self.config.num_hidden_layers * self.config.max_position_embeddings * self.config.hidden_size * 4, peak_memory: p * 5 }
+        let p = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
+        MemoryRequirements {
+            gpu_memory: p * 4,
+            cpu_memory: p,
+            kv_cache_memory: 2
+                * self.config.num_hidden_layers
+                * self.config.max_position_embeddings
+                * self.config.hidden_size
+                * 4,
+            peak_memory: p * 5,
+        }
     }
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.word_embeddings = self.word_embeddings.to_device(device)?;
         self.word_embeddings_layernorm = self.word_embeddings_layernorm.to_device(device)?;
         self.ln_f = self.ln_f.to_device(device)?;
         self.lm_head = self.lm_head.to_device(device)?;
-        for l in &mut self.layers { l.to_device(device)?; }
+        for l in &mut self.layers {
+            l.to_device(device)?;
+        }
         self.device = device.clone();
         Ok(())
     }
@@ -187,7 +255,11 @@ impl BLOOMLayer {
             self_attention: BLOOMAttention::new(config, device)?,
             mlp: BLOOMMLP::new(config, device)?,
             input_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
-            post_attention_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
+            post_attention_layernorm: ops_fn::zeros(
+                &[config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
 
@@ -205,12 +277,24 @@ impl BLOOMLayer {
 
     fn load_weights(&mut self, weights: &ModelWeights, idx: usize) -> Result<()> {
         let p = format!("transformer.h.{}", idx);
-        if let Some(w) = weights.get(&format!("{}.self_attention.query_key_value.weight", p)) { self.self_attention.query_key_value = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.self_attention.dense.weight", p)) { self.self_attention.dense = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.mlp.dense_h_to_4h.weight", p)) { self.mlp.dense_h_to_4h = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.mlp.dense_4h_to_h.weight", p)) { self.mlp.dense_4h_to_h = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.input_layernorm.weight", p)) { self.input_layernorm = w.clone(); }
-        if let Some(w) = weights.get(&format!("{}.post_attention_layernorm.weight", p)) { self.post_attention_layernorm = w.clone(); }
+        if let Some(w) = weights.get(&format!("{}.self_attention.query_key_value.weight", p)) {
+            self.self_attention.query_key_value = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.self_attention.dense.weight", p)) {
+            self.self_attention.dense = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.mlp.dense_h_to_4h.weight", p)) {
+            self.mlp.dense_h_to_4h = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.mlp.dense_4h_to_h.weight", p)) {
+            self.mlp.dense_4h_to_h = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.input_layernorm.weight", p)) {
+            self.input_layernorm = w.clone();
+        }
+        if let Some(w) = weights.get(&format!("{}.post_attention_layernorm.weight", p)) {
+            self.post_attention_layernorm = w.clone();
+        }
         Ok(())
     }
 
@@ -224,7 +308,11 @@ impl BLOOMLayer {
 }
 
 /// Build ALiBi attention bias
-fn build_alibi_bias(num_heads: usize, seq_len: usize, device: &candle_core::Device) -> Result<candle_core::Tensor> {
+fn build_alibi_bias(
+    num_heads: usize,
+    seq_len: usize,
+    device: &candle_core::Device,
+) -> Result<candle_core::Tensor> {
     let closest_power_of_2 = 2usize.pow((num_heads as f64).log2().floor() as u32);
     let base = 2f32.powf(-(2f32.powf(-((closest_power_of_2 as f32).log2() - 3.0))));
 
@@ -240,7 +328,8 @@ fn build_alibi_bias(num_heads: usize, seq_len: usize, device: &candle_core::Devi
         for i in 0..seq_len {
             for j in 0..seq_len {
                 if j <= i {
-                    bias_data[h * seq_len * seq_len + i * seq_len + j] = slopes[h] * (j as i32 - i as i32) as f32;
+                    bias_data[h * seq_len * seq_len + i * seq_len + j] =
+                        slopes[h] * (j as i32 - i as i32) as f32;
                 } else {
                     bias_data[h * seq_len * seq_len + i * seq_len + j] = f32::NEG_INFINITY;
                 }
@@ -248,15 +337,27 @@ fn build_alibi_bias(num_heads: usize, seq_len: usize, device: &candle_core::Devi
         }
     }
 
-    Ok(candle_core::Tensor::from_vec(bias_data, &[1, num_heads, seq_len, seq_len], device)?)
+    Ok(candle_core::Tensor::from_vec(
+        bias_data,
+        &[1, num_heads, seq_len, seq_len],
+        device,
+    )?)
 }
 
 impl BLOOMAttention {
     fn new(config: &BLOOMConfig, device: &Device) -> Result<Self> {
         let head_dim = config.hidden_size / config.num_attention_heads;
         Ok(Self {
-            query_key_value: ops_fn::zeros(&[config.hidden_size, 3 * config.hidden_size], DataType::Float32, device)?,
-            dense: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
+            query_key_value: ops_fn::zeros(
+                &[config.hidden_size, 3 * config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            dense: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             head_dim,
             scale: 1.0 / (head_dim as f32).sqrt(),
@@ -268,9 +369,18 @@ impl BLOOMAttention {
         let (batch, seq, hidden_size) = (shape[0], shape[1], shape[2]);
 
         let qkv = ops_fn::matmul(hidden_states, &self.query_key_value)?.to_candle()?;
-        let q = qkv.narrow(2, 0, hidden_size)?.reshape(&[batch, seq, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = qkv.narrow(2, hidden_size, hidden_size)?.reshape(&[batch, seq, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = qkv.narrow(2, 2 * hidden_size, hidden_size)?.reshape(&[batch, seq, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = qkv
+            .narrow(2, 0, hidden_size)?
+            .reshape(&[batch, seq, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = qkv
+            .narrow(2, hidden_size, hidden_size)?
+            .reshape(&[batch, seq, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = qkv
+            .narrow(2, 2 * hidden_size, hidden_size)?
+            .reshape(&[batch, seq, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let q = q.contiguous()?;
         let k_t = k.transpose(2, 3)?.contiguous()?;
@@ -297,8 +407,16 @@ impl BLOOMAttention {
 impl BLOOMMLP {
     fn new(config: &BLOOMConfig, device: &Device) -> Result<Self> {
         Ok(Self {
-            dense_h_to_4h: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            dense_4h_to_h: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            dense_h_to_4h: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            dense_4h_to_h: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
@@ -318,15 +436,35 @@ mod tests {
     use super::*;
     #[test]
     fn test_bloom_creation() {
-        let config = BLOOMConfig { vocab_size: 1000, hidden_size: 128, intermediate_size: 512, num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 4, ..Default::default() };
+        let config = BLOOMConfig {
+            vocab_size: 1000,
+            hidden_size: 128,
+            intermediate_size: 512,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            ..Default::default()
+        };
         let model = BLOOMModelV2::new(config).unwrap();
         assert_eq!(model.config().vocab_size(), 1000);
     }
     #[test]
     fn test_bloom_forward() {
-        let config = BLOOMConfig { vocab_size: 100, hidden_size: 64, intermediate_size: 256, num_hidden_layers: 1, num_attention_heads: 4, num_key_value_heads: 4, ..Default::default() };
+        let config = BLOOMConfig {
+            vocab_size: 100,
+            hidden_size: 64,
+            intermediate_size: 256,
+            num_hidden_layers: 1,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            ..Default::default()
+        };
         let model = BLOOMModelV2::new(config).unwrap();
-        let inputs = ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
-        match model.forward(&inputs).unwrap() { ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]), _ => panic!() }
+        let inputs =
+            ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
+        match model.forward(&inputs).unwrap() {
+            ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]),
+            _ => panic!(),
+        }
     }
 }

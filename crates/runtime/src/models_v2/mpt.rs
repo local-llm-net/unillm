@@ -5,10 +5,10 @@
 //! - Low-rank attention options
 //! - Flash attention compatibility
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(MPTConfig {
     vocab_size: usize = 50432,
@@ -79,7 +79,11 @@ impl Model for MPTModelV2 {
 
     fn new(config: MPTConfig) -> Result<Self> {
         let device = Device::CPU;
-        let wte = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let wte = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let norm_f = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let mut blocks = Vec::with_capacity(config.num_hidden_layers);
@@ -87,14 +91,26 @@ impl Model for MPTModelV2 {
             blocks.push(MPTBlock::new(&config, &device)?);
         }
 
-        Ok(Self { config, device, wte, blocks, norm_f })
+        Ok(Self {
+            config,
+            device,
+            wte,
+            blocks,
+            norm_f,
+        })
     }
 
     fn from_weights(config: MPTConfig, weights: ModelWeights) -> Result<Self> {
         let mut model = Self::new(config)?;
-        if let Some(w) = weights.get("transformer.wte.weight") { model.wte = w.clone(); }
-        if let Some(w) = weights.get("transformer.norm_f.weight") { model.norm_f = w.clone(); }
-        for (i, block) in model.blocks.iter_mut().enumerate() { block.load_weights(&weights, i)?; }
+        if let Some(w) = weights.get("transformer.wte.weight") {
+            model.wte = w.clone();
+        }
+        if let Some(w) = weights.get("transformer.norm_f.weight") {
+            model.norm_f = w.clone();
+        }
+        for (i, block) in model.blocks.iter_mut().enumerate() {
+            block.load_weights(&weights, i)?;
+        }
         Ok(model)
     }
 
@@ -108,7 +124,8 @@ impl Model for MPTModelV2 {
                     hidden = block.forward(&hidden, seq_len)?;
                 }
 
-                hidden = ops_fn::layer_norm(&hidden, &self.norm_f, None, self.config.layer_norm_eps)?;
+                hidden =
+                    ops_fn::layer_norm(&hidden, &self.norm_f, None, self.config.layer_norm_eps)?;
 
                 // Tied embeddings - flatten to 2D for matmul, then reshape back
                 let wte_candle = self.wte.to_candle()?;
@@ -121,7 +138,10 @@ impl Model for MPTModelV2 {
                 let logits_candle = logits_flat.reshape(&[batch, seq, self.config.vocab_size])?;
                 let logits = Tensor::from_candle(logits_candle);
 
-                Ok(ModelOutputs::Logits { logits, hidden_states: None })
+                Ok(ModelOutputs::Logits {
+                    logits,
+                    hidden_states: None,
+                })
             }
             _ => Err(anyhow::anyhow!("MPT only supports text inputs")),
         }
@@ -136,39 +156,75 @@ impl Model for MPTModelV2 {
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
             let input = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
             let outputs = self.forward(&ModelInputs::text(input))?;
-            let logits = match outputs { ModelOutputs::Logits { logits, .. } => logits, _ => return Err(anyhow::anyhow!("Expected logits")) };
+            let logits = match outputs {
+                ModelOutputs::Logits { logits, .. } => logits,
+                _ => return Err(anyhow::anyhow!("Expected logits")),
+            };
             let logits_candle = logits.to_candle()?;
-            let last = logits_candle.narrow(1, logits_candle.dims()[1] - 1, 1)?.squeeze(1)?.squeeze(0)?;
+            let last = logits_candle
+                .narrow(1, logits_candle.dims()[1] - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?;
             let logits_vec: Vec<f32> = last.to_vec1()?;
             let next = if config.do_sample && config.temperature > 0.0 {
                 let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
                 let max_v = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_v).exp()).sum();
-                let probs: Vec<f32> = scaled.iter().map(|&x| (x - max_v).exp() / exp_sum).collect();
+                let probs: Vec<f32> = scaled
+                    .iter()
+                    .map(|&x| (x - max_v).exp() / exp_sum)
+                    .collect();
                 let mut rng = rand::thread_rng();
                 let r: f32 = rng.gen();
                 let mut cum = 0.0;
                 let mut s = 0u32;
-                for (i, &p) in probs.iter().enumerate() { cum += p; if r <= cum { s = i as u32; break; } }
+                for (i, &p) in probs.iter().enumerate() {
+                    cum += p;
+                    if r <= cum {
+                        s = i as u32;
+                        break;
+                    }
+                }
                 s
             } else {
-                logits_vec.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i as u32).unwrap_or(0)
+                logits_vec
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                    .map(|(i, _)| i as u32)
+                    .unwrap_or(0)
             };
-            if next == config.eos_token_id { break; }
+            if next == config.eos_token_id {
+                break;
+            }
             tokens.push(next);
         }
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
     fn memory_requirements(&self) -> MemoryRequirements {
-        let p = self.config.vocab_size * self.config.hidden_size + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
-        MemoryRequirements { gpu_memory: p * 4, cpu_memory: p, kv_cache_memory: 2 * self.config.num_hidden_layers * self.config.max_position_embeddings * self.config.hidden_size * 4, peak_memory: p * 5 }
+        let p = self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers * 8 * self.config.hidden_size.pow(2);
+        MemoryRequirements {
+            gpu_memory: p * 4,
+            cpu_memory: p,
+            kv_cache_memory: 2
+                * self.config.num_hidden_layers
+                * self.config.max_position_embeddings
+                * self.config.hidden_size
+                * 4,
+            peak_memory: p * 5,
+        }
     }
     fn to_device(&mut self, device: &Device) -> Result<()> {
         self.wte = self.wte.to_device(device)?;
         self.norm_f = self.norm_f.to_device(device)?;
-        for b in &mut self.blocks { b.to_device(device)?; }
+        for b in &mut self.blocks {
+            b.to_device(device)?;
+        }
         self.device = device.clone();
         Ok(())
     }
@@ -198,12 +254,24 @@ impl MPTBlock {
 
     fn load_weights(&mut self, weights: &ModelWeights, idx: usize) -> Result<()> {
         let p = format!("transformer.blocks.{}", idx);
-        if let Some(w) = weights.get(&format!("{}.attn.Wqkv.weight", p)) { self.attn.wqkv = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.attn.out_proj.weight", p)) { self.attn.out_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.ffn.up_proj.weight", p)) { self.ffn.up_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.ffn.down_proj.weight", p)) { self.ffn.down_proj = ops_fn::transpose(w)?; }
-        if let Some(w) = weights.get(&format!("{}.norm_1.weight", p)) { self.norm_1 = w.clone(); }
-        if let Some(w) = weights.get(&format!("{}.norm_2.weight", p)) { self.norm_2 = w.clone(); }
+        if let Some(w) = weights.get(&format!("{}.attn.Wqkv.weight", p)) {
+            self.attn.wqkv = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.attn.out_proj.weight", p)) {
+            self.attn.out_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.ffn.up_proj.weight", p)) {
+            self.ffn.up_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.ffn.down_proj.weight", p)) {
+            self.ffn.down_proj = ops_fn::transpose(w)?;
+        }
+        if let Some(w) = weights.get(&format!("{}.norm_1.weight", p)) {
+            self.norm_1 = w.clone();
+        }
+        if let Some(w) = weights.get(&format!("{}.norm_2.weight", p)) {
+            self.norm_2 = w.clone();
+        }
         Ok(())
     }
 
@@ -216,33 +284,52 @@ impl MPTBlock {
     }
 }
 
-fn build_alibi_bias(num_heads: usize, seq_len: usize, device: &candle_core::Device) -> Result<candle_core::Tensor> {
+fn build_alibi_bias(
+    num_heads: usize,
+    seq_len: usize,
+    device: &candle_core::Device,
+) -> Result<candle_core::Tensor> {
     let closest_power_of_2 = 2usize.pow((num_heads as f64).log2().floor() as u32);
     let base = 2f32.powf(-(2f32.powf(-((closest_power_of_2 as f32).log2() - 3.0))));
     let mut slopes = Vec::with_capacity(num_heads);
-    for i in 0..num_heads { slopes.push(base.powf((i + 1) as f32)); }
+    for i in 0..num_heads {
+        slopes.push(base.powf((i + 1) as f32));
+    }
 
     let mut bias_data = vec![0.0f32; num_heads * seq_len * seq_len];
     for h in 0..num_heads {
         for i in 0..seq_len {
             for j in 0..seq_len {
                 if j <= i {
-                    bias_data[h * seq_len * seq_len + i * seq_len + j] = slopes[h] * (j as i32 - i as i32) as f32;
+                    bias_data[h * seq_len * seq_len + i * seq_len + j] =
+                        slopes[h] * (j as i32 - i as i32) as f32;
                 } else {
                     bias_data[h * seq_len * seq_len + i * seq_len + j] = f32::NEG_INFINITY;
                 }
             }
         }
     }
-    Ok(candle_core::Tensor::from_vec(bias_data, &[1, num_heads, seq_len, seq_len], device)?)
+    Ok(candle_core::Tensor::from_vec(
+        bias_data,
+        &[1, num_heads, seq_len, seq_len],
+        device,
+    )?)
 }
 
 impl MPTAttention {
     fn new(config: &MPTConfig, device: &Device) -> Result<Self> {
         let head_dim = config.hidden_size / config.num_attention_heads;
         Ok(Self {
-            wqkv: ops_fn::zeros(&[config.hidden_size, 3 * config.hidden_size], DataType::Float32, device)?,
-            out_proj: ops_fn::zeros(&[config.hidden_size, config.hidden_size], DataType::Float32, device)?,
+            wqkv: ops_fn::zeros(
+                &[config.hidden_size, 3 * config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
+            out_proj: ops_fn::zeros(
+                &[config.hidden_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads: config.num_attention_heads,
             head_dim,
             scale: 1.0 / (head_dim as f32).sqrt(),
@@ -255,9 +342,18 @@ impl MPTAttention {
         let (batch, seq, hidden_size) = (shape[0], shape[1], shape[2]);
 
         let qkv = ops_fn::matmul(hidden_states, &self.wqkv)?.to_candle()?;
-        let q = qkv.narrow(2, 0, hidden_size)?.reshape(&[batch, seq, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let k = qkv.narrow(2, hidden_size, hidden_size)?.reshape(&[batch, seq, self.num_heads, self.head_dim])?.transpose(1, 2)?;
-        let v = qkv.narrow(2, 2 * hidden_size, hidden_size)?.reshape(&[batch, seq, self.num_heads, self.head_dim])?.transpose(1, 2)?;
+        let q = qkv
+            .narrow(2, 0, hidden_size)?
+            .reshape(&[batch, seq, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let k = qkv
+            .narrow(2, hidden_size, hidden_size)?
+            .reshape(&[batch, seq, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
+        let v = qkv
+            .narrow(2, 2 * hidden_size, hidden_size)?
+            .reshape(&[batch, seq, self.num_heads, self.head_dim])?
+            .transpose(1, 2)?;
 
         let q = q.contiguous()?;
         let k_t = k.transpose(2, 3)?.contiguous()?;
@@ -270,7 +366,11 @@ impl MPTAttention {
         } else {
             let mask = {
                 let mut m = vec![0.0f32; seq * seq];
-                for i in 0..seq { for j in (i+1)..seq { m[i*seq+j] = f32::NEG_INFINITY; } }
+                for i in 0..seq {
+                    for j in (i + 1)..seq {
+                        m[i * seq + j] = f32::NEG_INFINITY;
+                    }
+                }
                 candle_core::Tensor::from_vec(m, &[1, 1, seq, seq], device)?
             };
             scores.broadcast_add(&mask)?
@@ -292,8 +392,16 @@ impl MPTAttention {
 impl MPTFFN {
     fn new(config: &MPTConfig, device: &Device) -> Result<Self> {
         Ok(Self {
-            up_proj: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            down_proj: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            up_proj: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            down_proj: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
         })
     }
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
@@ -313,15 +421,35 @@ mod tests {
     use super::*;
     #[test]
     fn test_mpt_creation() {
-        let config = MPTConfig { vocab_size: 1000, hidden_size: 128, intermediate_size: 512, num_hidden_layers: 2, num_attention_heads: 4, num_key_value_heads: 4, ..Default::default() };
+        let config = MPTConfig {
+            vocab_size: 1000,
+            hidden_size: 128,
+            intermediate_size: 512,
+            num_hidden_layers: 2,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            ..Default::default()
+        };
         let model = MPTModelV2::new(config).unwrap();
         assert_eq!(model.config().vocab_size(), 1000);
     }
     #[test]
     fn test_mpt_forward() {
-        let config = MPTConfig { vocab_size: 100, hidden_size: 64, intermediate_size: 256, num_hidden_layers: 1, num_attention_heads: 4, num_key_value_heads: 4, ..Default::default() };
+        let config = MPTConfig {
+            vocab_size: 100,
+            hidden_size: 64,
+            intermediate_size: 256,
+            num_hidden_layers: 1,
+            num_attention_heads: 4,
+            num_key_value_heads: 4,
+            ..Default::default()
+        };
         let model = MPTModelV2::new(config).unwrap();
-        let inputs = ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
-        match model.forward(&inputs).unwrap() { ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]), _ => panic!() }
+        let inputs =
+            ModelInputs::text(ops_fn::zeros(&[2, 8], DataType::Int64, &Device::CPU).unwrap());
+        match model.forward(&inputs).unwrap() {
+            ModelOutputs::Logits { logits, .. } => assert_eq!(logits.shape(), &[2, 8, 100]),
+            _ => panic!(),
+        }
     }
 }

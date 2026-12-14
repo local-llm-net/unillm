@@ -1,7 +1,7 @@
 //! Integration tests for the hybrid KV cache system
 
 use crate::hybrid_cache::*;
-use crate::{PagedKvAllocator, KvAllocatorStats};
+use crate::{KvAllocatorStats, PagedKvAllocator};
 
 #[cfg(test)]
 mod hybrid_cache_tests {
@@ -14,7 +14,7 @@ mod hybrid_cache_tests {
             1000,       // L2 total pages
             16,         // L2 page size
             16,         // L2 pages per block
-            0x10000000  // Base device pointer
+            0x10000000, // Base device pointer
         );
 
         let stats = cache.get_stats();
@@ -27,14 +27,16 @@ mod hybrid_cache_tests {
 
         // First sequence - should go to L1
         let tokens1 = vec![1, 2, 3, 4, 5];
-        let handle1 = cache.allocate_sequence(&tokens1, 64)
+        let handle1 = cache
+            .allocate_sequence(&tokens1, 64)
             .expect("Failed to allocate first sequence");
 
         println!("First sequence handle: {:?}", handle1);
 
         // Second sequence with shared prefix - should also go to L1
         let tokens2 = vec![1, 2, 3, 6, 7];
-        let handle2 = cache.allocate_sequence(&tokens2, 64)
+        let handle2 = cache
+            .allocate_sequence(&tokens2, 64)
             .expect("Failed to allocate second sequence");
 
         println!("Second sequence handle: {:?}", handle2);
@@ -51,7 +53,8 @@ mod hybrid_cache_tests {
         let mut cache = HybridKVCache::new(100, 1000, 16, 16, 0x10000000);
 
         let tokens = vec![1, 2, 3, 4];
-        let handle = cache.allocate_sequence(&tokens, 64)
+        let handle = cache
+            .allocate_sequence(&tokens, 64)
             .expect("Failed to allocate sequence");
 
         // Record multiple accesses
@@ -70,28 +73,39 @@ mod hybrid_cache_tests {
         // Insert first sequence
         let tokens1 = vec![1, 2, 3, 4];
         let kv_data1 = KVTensorPair::new(0x1000, 0x2000, 4, 128, 32);
-        let _node1 = radix_cache.insert_sequence(&tokens1, kv_data1)
+        let _node1 = radix_cache
+            .insert_sequence(&tokens1, kv_data1)
             .expect("Failed to insert first sequence");
 
         // Insert second sequence with shared prefix
         let tokens2 = vec![1, 2, 5, 6];
         let kv_data2 = KVTensorPair::new(0x3000, 0x4000, 4, 128, 32);
-        let _node2 = radix_cache.insert_sequence(&tokens2, kv_data2)
+        let _node2 = radix_cache
+            .insert_sequence(&tokens2, kv_data2)
             .expect("Failed to insert second sequence");
 
         // Partial prefix [1, 2] has no kv_data at intermediate nodes
         let test_tokens = vec![1, 2];
         let (found_node, prefix_length) = radix_cache.find_longest_prefix(&test_tokens);
-        println!("Prefix match result: node {:?}, length {}", found_node, prefix_length);
+        println!(
+            "Prefix match result: node {:?}, length {}",
+            found_node, prefix_length
+        );
 
         // Full sequence matching - the leaf node has kv_data
         let (found_node1, length1) = radix_cache.find_longest_prefix(&tokens1);
-        println!("Full sequence 1 match: node {:?}, length {}", found_node1, length1);
+        println!(
+            "Full sequence 1 match: node {:?}, length {}",
+            found_node1, length1
+        );
         assert_eq!(length1, 4);
 
         // Second full sequence should also match
         let (found_node2, length2) = radix_cache.find_longest_prefix(&tokens2);
-        println!("Full sequence 2 match: node {:?}, length {}", found_node2, length2);
+        println!(
+            "Full sequence 2 match: node {:?}, length {}",
+            found_node2, length2
+        );
         assert_eq!(length2, 4);
     }
 
@@ -167,11 +181,11 @@ mod hybrid_cache_tests {
     #[test]
     fn test_kv_tensor_pair_creation() {
         let kv_data = KVTensorPair::new(
-            0x1000,  // key_ptr
-            0x2000,  // value_ptr
-            128,     // token_count
-            64,      // head_dim
-            32       // num_heads
+            0x1000, // key_ptr
+            0x2000, // value_ptr
+            128,    // token_count
+            64,     // head_dim
+            32,     // num_heads
         );
 
         println!("KV tensor pair: {:?}", kv_data);
@@ -180,8 +194,11 @@ mod hybrid_cache_tests {
         let expected_size = 128 * 64 * 32 * 2 * 2; // 2 bytes for f16
         assert_eq!(kv_data.size_bytes, expected_size);
 
-        println!("Expected memory usage: {} bytes ({} MB)",
-                expected_size, expected_size / (1024 * 1024));
+        println!(
+            "Expected memory usage: {} bytes ({} MB)",
+            expected_size,
+            expected_size / (1024 * 1024)
+        );
     }
 }
 
@@ -211,11 +228,17 @@ mod performance_tests {
 
         let avg_latency = duration.as_nanos() as f64 / iterations as f64;
         println!("Average allocation latency: {:.2} ns", avg_latency);
-        println!("Allocations per second: {:.0}", 1_000_000_000.0 / avg_latency);
+        println!(
+            "Allocations per second: {:.0}",
+            1_000_000_000.0 / avg_latency
+        );
 
         // Target: sub-microsecond allocation for common operations
-        assert!(avg_latency < 1_000_000.0, // 1ms in nanoseconds
-                "Allocation latency too high: {:.2} ns", avg_latency);
+        assert!(
+            avg_latency < 1_000_000.0, // 1ms in nanoseconds
+            "Allocation latency too high: {:.2} ns",
+            avg_latency
+        );
 
         let stats = cache.get_stats();
         println!("Final cache stats: {:?}", stats);
@@ -235,9 +258,16 @@ mod performance_tests {
         ];
 
         for (i, tokens) in base_sequences.iter().enumerate() {
-            let kv_data = KVTensorPair::new(0x1000 + i as u64 * 0x1000, 0x2000 + i as u64 * 0x1000,
-                                          tokens.len(), 128, 32);
-            radix_cache.insert_sequence(tokens, kv_data).expect("Failed to insert sequence");
+            let kv_data = KVTensorPair::new(
+                0x1000 + i as u64 * 0x1000,
+                0x2000 + i as u64 * 0x1000,
+                tokens.len(),
+                128,
+                32,
+            );
+            radix_cache
+                .insert_sequence(tokens, kv_data)
+                .expect("Failed to insert sequence");
         }
 
         // Benchmark prefix matching
@@ -252,10 +282,16 @@ mod performance_tests {
 
         let avg_latency = duration.as_nanos() as f64 / iterations as f64;
         println!("Average prefix matching latency: {:.2} ns", avg_latency);
-        println!("Prefix matches per second: {:.0}", 1_000_000_000.0 / avg_latency);
+        println!(
+            "Prefix matches per second: {:.0}",
+            1_000_000_000.0 / avg_latency
+        );
 
         // Target: sub-10-microsecond prefix matching
-        assert!(avg_latency < 10_000.0,
-                "Prefix matching latency too high: {:.2} ns", avg_latency);
+        assert!(
+            avg_latency < 10_000.0,
+            "Prefix matching latency too high: {:.2} ns",
+            avg_latency
+        );
     }
 }

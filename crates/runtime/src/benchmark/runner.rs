@@ -7,7 +7,9 @@ use anyhow::Result;
 use prettytable::{row, Table};
 use sysinfo::{Pid, System};
 
-use super::{BenchmarkComparison, BenchmarkConfig, BenchmarkResults, GenerationResult, InferenceMetrics};
+use super::{
+    BenchmarkComparison, BenchmarkConfig, BenchmarkResults, GenerationResult, InferenceMetrics,
+};
 
 /// Trait for inference backends that can be benchmarked
 pub trait InferenceBackend: Send + Sync {
@@ -135,12 +137,7 @@ pub fn print_comparison_table(comparison: &BenchmarkComparison) {
     let mut table = Table::new();
 
     // Header
-    table.add_row(row![
-        "Metric",
-        "llama.cpp",
-        "UniLLM",
-        "Diff"
-    ]);
+    table.add_row(row!["Metric", "llama.cpp", "UniLLM", "Diff"]);
 
     // Load time
     table.add_row(row![

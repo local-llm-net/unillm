@@ -94,7 +94,10 @@ impl OllamaRegistry {
         let response = self
             .client
             .get(&url)
-            .header("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+            .header(
+                "Accept",
+                "application/vnd.docker.distribution.manifest.v2+json",
+            )
             .send()
             .await?;
 

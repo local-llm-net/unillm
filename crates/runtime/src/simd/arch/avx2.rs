@@ -11,7 +11,7 @@
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-use crate::simd::quant::{Q4_0Block, Q4_0_BLOCK_SIZE, QuantType, QuantizedTensor};
+use crate::simd::quant::{Q4_0Block, QuantType, QuantizedTensor, Q4_0_BLOCK_SIZE};
 use crate::simd::{CpuFeatures, SimdBackend};
 
 /// AVX2 + FMA backend
@@ -25,8 +25,7 @@ impl Avx2Backend {
     /// Check if AVX2 + FMA is available
     #[cfg(target_arch = "x86_64")]
     pub fn is_supported() -> bool {
-        std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("fma")
+        std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
     }
 
     #[cfg(not(target_arch = "x86_64"))]

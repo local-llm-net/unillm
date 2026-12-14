@@ -119,12 +119,7 @@ pub trait SimdBackend: Send + Sync {
     /// - out: [out_features] in f32
     ///
     /// This is the critical hot path for autoregressive decoding.
-    fn q4_gemv(
-        &self,
-        weight: &QuantizedTensor,
-        x: &[f32],
-        out: &mut [f32],
-    );
+    fn q4_gemv(&self, weight: &QuantizedTensor, x: &[f32], out: &mut [f32]);
 
     /// Quantized matrix-matrix multiply (prefill phase - multiple tokens)
     ///
@@ -139,9 +134,9 @@ pub trait SimdBackend: Send + Sync {
         weight: &QuantizedTensor,
         x: &[f32],
         out: &mut [f32],
-        m: usize,  // rows in x (sequence length)
-        k: usize,  // cols in x / cols in weight (hidden dim)
-        n: usize,  // rows in weight (output dim)
+        m: usize, // rows in x (sequence length)
+        k: usize, // cols in x / cols in weight (hidden dim)
+        n: usize, // rows in weight (output dim)
     );
 
     // ============================================================
@@ -202,32 +197,34 @@ pub trait SimdBackend: Send + Sync {
 
 /// Initialize the global SIMD backend based on detected CPU features
 pub fn init_simd_backend() -> &'static dyn SimdBackend {
-    SIMD_BACKEND.get_or_init(|| {
-        let features = CpuFeatures::detect();
+    SIMD_BACKEND
+        .get_or_init(|| {
+            let features = CpuFeatures::detect();
 
-        #[cfg(target_arch = "x86_64")]
-        {
-            if features.has_avx512() {
-                tracing::info!("SIMD backend: AVX-512");
-                return Box::new(arch::avx512::Avx512Backend::new());
+            #[cfg(target_arch = "x86_64")]
+            {
+                if features.has_avx512() {
+                    tracing::info!("SIMD backend: AVX-512");
+                    return Box::new(arch::avx512::Avx512Backend::new());
+                }
+                if features.has_avx2_fma() {
+                    tracing::info!("SIMD backend: AVX2+FMA");
+                    return Box::new(arch::avx2::Avx2Backend::new());
+                }
             }
-            if features.has_avx2_fma() {
-                tracing::info!("SIMD backend: AVX2+FMA");
-                return Box::new(arch::avx2::Avx2Backend::new());
-            }
-        }
 
-        #[cfg(target_arch = "aarch64")]
-        {
-            if features.neon {
-                tracing::info!("SIMD backend: NEON");
-                return Box::new(arch::neon::NeonBackend::new());
+            #[cfg(target_arch = "aarch64")]
+            {
+                if features.neon {
+                    tracing::info!("SIMD backend: NEON");
+                    return Box::new(arch::neon::NeonBackend::new());
+                }
             }
-        }
 
-        tracing::info!("SIMD backend: Scalar (fallback)");
-        Box::new(arch::scalar::ScalarBackend::new())
-    }).as_ref()
+            tracing::info!("SIMD backend: Scalar (fallback)");
+            Box::new(arch::scalar::ScalarBackend::new())
+        })
+        .as_ref()
 }
 
 /// Get the current SIMD backend (initializes if needed)
@@ -260,7 +257,10 @@ mod tests {
         {
             // Most modern x86_64 CPUs have at least AVX
             // But don't assert, as CI might run on older hardware
-            println!("AVX: {}, AVX2: {}, FMA: {}", features.avx, features.avx2, features.fma);
+            println!(
+                "AVX: {}, AVX2: {}, FMA: {}",
+                features.avx, features.avx2, features.fma
+            );
         }
 
         #[cfg(target_arch = "aarch64")]

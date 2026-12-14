@@ -6,14 +6,14 @@
 //! - Supports loading via weight_loader_core
 //! - Clean, maintainable code with proper abstractions
 
-use crate::model_config;
-use crate::kv_cache::{KVCache, LayerKVCache};
 use super::traits::*;
+use crate::kv_cache::{KVCache, LayerKVCache};
+use crate::model_config;
 
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
 use candle_core::quantized::QMatMul;
 use candle_nn::Module;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Llama model configuration using the model_config macro
@@ -108,9 +108,9 @@ pub struct LlamaAttention {
 /// Llama MLP (feed-forward network)
 pub struct LlamaMLP {
     // F32 weights (fallback)
-    gate_proj: Tensor,  // Gate projection
-    up_proj: Tensor,    // Up projection
-    down_proj: Tensor,  // Down projection
+    gate_proj: Tensor, // Gate projection
+    up_proj: Tensor,   // Up projection
+    down_proj: Tensor, // Down projection
     // Quantized weights (optional, for efficient inference)
     gate_proj_q: Option<Arc<QMatMul>>,
     up_proj_q: Option<Arc<QMatMul>>,
@@ -136,14 +136,10 @@ impl Model for LlamaModelV2 {
         let embed_tokens = ops_fn::zeros(
             &[config.vocab_size, config.hidden_size],
             DataType::Float32,
-            &device
+            &device,
         )?;
 
-        let norm = ops_fn::zeros(
-            &[config.hidden_size],
-            DataType::Float32,
-            &device
-        )?;
+        let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             embed_tokens.clone()
@@ -151,7 +147,7 @@ impl Model for LlamaModelV2 {
             ops_fn::zeros(
                 &[config.hidden_size, config.vocab_size],
                 DataType::Float32,
-                &device
+                &device,
             )?
         };
 
@@ -202,7 +198,11 @@ impl Model for LlamaModelV2 {
 
     fn forward(&self, inputs: &ModelInputs) -> Result<ModelOutputs> {
         match inputs {
-            ModelInputs::Text { input_ids, attention_mask, .. } => {
+            ModelInputs::Text {
+                input_ids,
+                attention_mask,
+                ..
+            } => {
                 // Debug: print input shape
                 // println!("Forward: input_ids shape: {:?}", input_ids.shape());
 
@@ -220,18 +220,23 @@ impl Model for LlamaModelV2 {
 
                 // 2. Apply transformer layers (with RoPE)
                 for layer in &self.layers {
-                    hidden_states = layer.forward(&hidden_states, attention_mask.as_ref(), self.config.rope_theta)?;
+                    hidden_states = layer.forward(
+                        &hidden_states,
+                        attention_mask.as_ref(),
+                        self.config.rope_theta,
+                    )?;
                 }
 
                 // 3. Final RMS norm
-                hidden_states = ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
+                hidden_states =
+                    ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
 
                 // 4. Language modeling head (use quantized if available)
                 let logits = self.lm_head_forward(&hidden_states)?;
 
                 Ok(ModelOutputs::Logits {
                     logits,
-                    hidden_states: None,  // Don't return hidden states to save memory
+                    hidden_states: None, // Don't return hidden states to save memory
                 })
             }
             ModelInputs::Multimodal { input_ids, .. } => {
@@ -243,7 +248,9 @@ impl Model for LlamaModelV2 {
                 };
                 self.forward(&text_inputs)
             }
-            _ => Err(anyhow::anyhow!("Llama model only supports text and multimodal inputs")),
+            _ => Err(anyhow::anyhow!(
+                "Llama model only supports text and multimodal inputs"
+            )),
         }
     }
 
@@ -259,7 +266,8 @@ impl Model for LlamaModelV2 {
         for _ in 0..config.max_new_tokens {
             // Create input tensor from current tokens
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -289,9 +297,7 @@ impl Model for LlamaModelV2 {
                     .squeeze(0)?
             } else {
                 let seq_len = shape[0];
-                logits_candle
-                    .narrow(0, seq_len - 1, 1)?
-                    .squeeze(0)?
+                logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
             };
 
             // Convert to probabilities and sample
@@ -299,14 +305,13 @@ impl Model for LlamaModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 // Softmax
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -363,9 +368,11 @@ impl Model for LlamaModelV2 {
                         );
 
         let param_bytes = param_size * 4; // float32
-        let kv_cache_bytes = 2 * self.config.num_hidden_layers *
-                           self.config.max_position_embeddings *
-                           self.config.hidden_size * 4; // K and V caches
+        let kv_cache_bytes = 2
+            * self.config.num_hidden_layers
+            * self.config.max_position_embeddings
+            * self.config.hidden_size
+            * 4; // K and V caches
 
         MemoryRequirements {
             gpu_memory: param_bytes,
@@ -396,7 +403,8 @@ impl LlamaModelV2 {
     fn lm_head_forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
         if let Some(ref qmatmul) = self.lm_head_q {
             let input_candle = hidden_states.to_candle()?;
-            let output = qmatmul.forward(&input_candle)
+            let output = qmatmul
+                .forward(&input_candle)
                 .map_err(|e| anyhow::anyhow!("QMatMul lm_head forward failed: {}", e))?;
             Ok(Tensor::from_candle(output))
         } else {
@@ -444,7 +452,8 @@ impl LlamaModelV2 {
                 }
 
                 // 3. Final RMS norm (LLaMA uses RMS norm, not standard layer norm)
-                hidden_states = ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
+                hidden_states =
+                    ops_fn::rms_norm(&hidden_states, &self.norm, self.config.rms_norm_eps)?;
 
                 // 4. Language modeling head (use quantized if available)
                 let logits = self.lm_head_forward(&hidden_states)?;
@@ -460,7 +469,9 @@ impl LlamaModelV2 {
                     hidden_states: None,
                 })
             }
-            _ => Err(anyhow::anyhow!("forward_with_cache only supports text inputs")),
+            _ => Err(anyhow::anyhow!(
+                "forward_with_cache only supports text inputs"
+            )),
         }
     }
 
@@ -488,7 +499,8 @@ impl LlamaModelV2 {
 
         // 3. PREFILL: Process entire prompt at once
         let prompt_i64: Vec<i64> = prompt_tokens.iter().map(|&t| t as i64).collect();
-        let prompt_tensor = Tensor::from_i64_slice(&prompt_i64, &[1, prompt_tokens.len()], &self.device)?;
+        let prompt_tensor =
+            Tensor::from_i64_slice(&prompt_i64, &[1, prompt_tokens.len()], &self.device)?;
         let prompt_inputs = ModelInputs::Text {
             input_ids: prompt_tensor,
             attention_mask: None,
@@ -509,7 +521,10 @@ impl LlamaModelV2 {
         let shape = logits_candle.dims();
         let seq_len = if shape.len() == 3 { shape[1] } else { shape[0] };
         let last_logits = if shape.len() == 3 {
-            logits_candle.narrow(1, seq_len - 1, 1)?.squeeze(1)?.squeeze(0)?
+            logits_candle
+                .narrow(1, seq_len - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?
         } else {
             logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
         };
@@ -525,11 +540,7 @@ impl LlamaModelV2 {
         // 4. DECODE: Generate tokens one at a time using cache
         for _ in 1..config.max_new_tokens {
             // Create input tensor for SINGLE new token
-            let input_tensor = Tensor::from_i64_slice(
-                &[next_token as i64],
-                &[1, 1],
-                &self.device
-            )?;
+            let input_tensor = Tensor::from_i64_slice(&[next_token as i64], &[1, 1], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -582,7 +593,8 @@ impl LlamaModelV2 {
 
         // PREFILL: Process entire prompt at once
         let prompt_i64: Vec<i64> = prompt_tokens.iter().map(|&t| t as i64).collect();
-        let prompt_tensor = Tensor::from_i64_slice(&prompt_i64, &[1, prompt_tokens.len()], &self.device)?;
+        let prompt_tensor =
+            Tensor::from_i64_slice(&prompt_i64, &[1, prompt_tokens.len()], &self.device)?;
         let prompt_inputs = ModelInputs::Text {
             input_ids: prompt_tensor,
             attention_mask: None,
@@ -600,7 +612,10 @@ impl LlamaModelV2 {
         let shape = logits_candle.dims();
         let seq_len = if shape.len() == 3 { shape[1] } else { shape[0] };
         let last_logits = if shape.len() == 3 {
-            logits_candle.narrow(1, seq_len - 1, 1)?.squeeze(1)?.squeeze(0)?
+            logits_candle
+                .narrow(1, seq_len - 1, 1)?
+                .squeeze(1)?
+                .squeeze(0)?
         } else {
             logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
         };
@@ -620,11 +635,7 @@ impl LlamaModelV2 {
 
         // DECODE: Generate tokens one at a time using cache
         for _ in 1..config.max_new_tokens {
-            let input_tensor = Tensor::from_i64_slice(
-                &[next_token as i64],
-                &[1, 1],
-                &self.device,
-            )?;
+            let input_tensor = Tensor::from_i64_slice(&[next_token as i64], &[1, 1], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -659,21 +670,24 @@ impl LlamaModelV2 {
     }
 
     /// Sample a token from logits vector
-    fn sample_token_from_logits(&self, logits: &candle_core::Tensor, config: &GenerationConfig) -> Result<u32> {
+    fn sample_token_from_logits(
+        &self,
+        logits: &candle_core::Tensor,
+        config: &GenerationConfig,
+    ) -> Result<u32> {
         use rand::Rng;
 
         let logits_vec: Vec<f32> = logits.to_vec1()?;
 
         let next_token = if config.do_sample && config.temperature > 0.0 {
             // Temperature sampling
-            let scaled: Vec<f32> = logits_vec.iter()
-                .map(|&x| x / config.temperature)
-                .collect();
+            let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
             // Softmax
             let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-            let probs: Vec<f32> = scaled.iter()
+            let probs: Vec<f32> = scaled
+                .iter()
                 .map(|&x| (x - max_val).exp() / exp_sum)
                 .collect();
 
@@ -714,7 +728,8 @@ impl LlamaLayer {
         let mlp = LlamaMLP::new(config, device)?;
 
         let input_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
-        let post_attention_layernorm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
+        let post_attention_layernorm =
+            ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?;
 
         Ok(Self {
             self_attn,
@@ -724,12 +739,19 @@ impl LlamaLayer {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // 1. Pre-attention RMS norm (LLaMA uses RMS norm, NOT standard layer norm)
         let normed = ops_fn::rms_norm(hidden_states, &self.input_layernorm, 1e-5)?;
 
         // 2. Self attention (with RoPE)
-        let attn_output = self.self_attn.forward(&normed, attention_mask, rope_theta)?;
+        let attn_output = self
+            .self_attn
+            .forward(&normed, attention_mask, rope_theta)?;
 
         // 3. Residual connection
         let hidden_states = ops_fn::add(hidden_states, &attn_output)?;
@@ -759,13 +781,16 @@ impl LlamaLayer {
         let normed = ops_fn::rms_norm(hidden_states, &self.input_layernorm, rms_norm_eps)?;
 
         // 2. Self attention with cache
-        let attn_output = self.self_attn.forward_with_cache(&normed, cache, position_offset, rope_theta)?;
+        let attn_output =
+            self.self_attn
+                .forward_with_cache(&normed, cache, position_offset, rope_theta)?;
 
         // 3. Residual connection
         let hidden_states = ops_fn::add(hidden_states, &attn_output)?;
 
         // 4. Pre-MLP RMS norm
-        let normed = ops_fn::rms_norm(&hidden_states, &self.post_attention_layernorm, rms_norm_eps)?;
+        let normed =
+            ops_fn::rms_norm(&hidden_states, &self.post_attention_layernorm, rms_norm_eps)?;
 
         // 5. MLP (unchanged - no caching needed)
         let mlp_output = self.mlp.forward(&normed)?;
@@ -794,18 +819,26 @@ impl LlamaLayer {
         }
 
         // Load quantized attention weights if available
-        self.self_attn.q_proj_q = weights.get_quantized(&format!("{}.self_attn.q_proj.weight", prefix));
-        self.self_attn.k_proj_q = weights.get_quantized(&format!("{}.self_attn.k_proj.weight", prefix));
-        self.self_attn.v_proj_q = weights.get_quantized(&format!("{}.self_attn.v_proj.weight", prefix));
-        self.self_attn.o_proj_q = weights.get_quantized(&format!("{}.self_attn.o_proj.weight", prefix));
+        self.self_attn.q_proj_q =
+            weights.get_quantized(&format!("{}.self_attn.q_proj.weight", prefix));
+        self.self_attn.k_proj_q =
+            weights.get_quantized(&format!("{}.self_attn.k_proj.weight", prefix));
+        self.self_attn.v_proj_q =
+            weights.get_quantized(&format!("{}.self_attn.v_proj.weight", prefix));
+        self.self_attn.o_proj_q =
+            weights.get_quantized(&format!("{}.self_attn.o_proj.weight", prefix));
 
         // Load SIMD quantized attention weights if available
         #[cfg(feature = "simd")]
         {
-            self.self_attn.q_proj_simd = weights.get_simd_quantized(&format!("{}.self_attn.q_proj.weight", prefix));
-            self.self_attn.k_proj_simd = weights.get_simd_quantized(&format!("{}.self_attn.k_proj.weight", prefix));
-            self.self_attn.v_proj_simd = weights.get_simd_quantized(&format!("{}.self_attn.v_proj.weight", prefix));
-            self.self_attn.o_proj_simd = weights.get_simd_quantized(&format!("{}.self_attn.o_proj.weight", prefix));
+            self.self_attn.q_proj_simd =
+                weights.get_simd_quantized(&format!("{}.self_attn.q_proj.weight", prefix));
+            self.self_attn.k_proj_simd =
+                weights.get_simd_quantized(&format!("{}.self_attn.k_proj.weight", prefix));
+            self.self_attn.v_proj_simd =
+                weights.get_simd_quantized(&format!("{}.self_attn.v_proj.weight", prefix));
+            self.self_attn.o_proj_simd =
+                weights.get_simd_quantized(&format!("{}.self_attn.o_proj.weight", prefix));
         }
 
         // Load MLP weights (transpose for matmul: [out, in] -> [in, out])
@@ -827,9 +860,12 @@ impl LlamaLayer {
         // Load SIMD quantized MLP weights if available
         #[cfg(feature = "simd")]
         {
-            self.mlp.gate_proj_simd = weights.get_simd_quantized(&format!("{}.mlp.gate_proj.weight", prefix));
-            self.mlp.up_proj_simd = weights.get_simd_quantized(&format!("{}.mlp.up_proj.weight", prefix));
-            self.mlp.down_proj_simd = weights.get_simd_quantized(&format!("{}.mlp.down_proj.weight", prefix));
+            self.mlp.gate_proj_simd =
+                weights.get_simd_quantized(&format!("{}.mlp.gate_proj.weight", prefix));
+            self.mlp.up_proj_simd =
+                weights.get_simd_quantized(&format!("{}.mlp.up_proj.weight", prefix));
+            self.mlp.down_proj_simd =
+                weights.get_simd_quantized(&format!("{}.mlp.down_proj.weight", prefix));
         }
 
         // Load layer norm weights (no transpose needed - 1D tensors)
@@ -938,9 +974,7 @@ fn apply_rope_with_offset(
         .collect();
 
     // Create position indices starting from offset: [offset, offset+1, ..., offset+seq_len-1]
-    let positions: Vec<f32> = (0..seq_len)
-        .map(|p| (p + position_offset) as f32)
-        .collect();
+    let positions: Vec<f32> = (0..seq_len).map(|p| (p + position_offset) as f32).collect();
 
     // Compute angles: pos * inv_freq -> [seq_len, half_dim]
     let mut angles = Vec::with_capacity(seq_len * half_dim);
@@ -986,10 +1020,26 @@ impl LlamaAttention {
         let head_dim = config.hidden_size / num_heads;
         let scale = 1.0 / (head_dim as f32).sqrt();
 
-        let q_proj = ops_fn::zeros(&[config.hidden_size, num_heads * head_dim], DataType::Float32, device)?;
-        let k_proj = ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let v_proj = ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?;
-        let o_proj = ops_fn::zeros(&[num_heads * head_dim, config.hidden_size], DataType::Float32, device)?;
+        let q_proj = ops_fn::zeros(
+            &[config.hidden_size, num_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let k_proj = ops_fn::zeros(
+            &[config.hidden_size, num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let v_proj = ops_fn::zeros(
+            &[config.hidden_size, num_key_value_heads * head_dim],
+            DataType::Float32,
+            device,
+        )?;
+        let o_proj = ops_fn::zeros(
+            &[num_heads * head_dim, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             q_proj,
@@ -1015,7 +1065,12 @@ impl LlamaAttention {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, _attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        _attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // Get batch and sequence length from hidden_states shape
         let shape = hidden_states.shape();
         let (batch_size, seq_len, _hidden_size) = if shape.len() == 3 {
@@ -1044,18 +1099,19 @@ impl LlamaAttention {
         // Reshape: [batch, seq, heads*head_dim] -> [batch, seq, heads, head_dim] -> [batch, heads, seq, head_dim]
         let q_reshaped = q_candle
             .reshape(&[batch_size, seq_len, self.num_heads, self.head_dim])?
-            .transpose(1, 2)?;  // [batch, heads, seq, head_dim]
+            .transpose(1, 2)?; // [batch, heads, seq, head_dim]
 
         let k_reshaped = k_candle
             .reshape(&[batch_size, seq_len, self.num_key_value_heads, self.head_dim])?
-            .transpose(1, 2)?;  // [batch, kv_heads, seq, head_dim]
+            .transpose(1, 2)?; // [batch, kv_heads, seq, head_dim]
 
         let v_reshaped = v_candle
             .reshape(&[batch_size, seq_len, self.num_key_value_heads, self.head_dim])?
-            .transpose(1, 2)?;  // [batch, kv_heads, seq, head_dim]
+            .transpose(1, 2)?; // [batch, kv_heads, seq, head_dim]
 
         // 2.5 Apply RoPE (Rotary Position Embedding) to Q and K
-        let (q_with_rope, k_with_rope) = apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
+        let (q_with_rope, k_with_rope) =
+            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
 
         // 3. Handle GQA (Grouped Query Attention) - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
@@ -1063,12 +1119,24 @@ impl LlamaAttention {
             // Repeat K and V along the head dimension
             // [batch, kv_heads, seq, head_dim] -> [batch, num_heads, seq, head_dim]
             let k_rep = k_with_rope
-                .unsqueeze(2)?  // [batch, kv_heads, 1, seq, head_dim]
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .unsqueeze(2)? // [batch, kv_heads, 1, seq, head_dim]
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -1091,11 +1159,8 @@ impl LlamaAttention {
 
         // Fused attention: softmax((Q @ K^T) * scale) @ V with causal masking
         let attn_output_tensor = ops_fn::flash_attention(
-            &q_tensor,
-            &k_tensor,
-            &v_tensor,
-            self.scale,
-            true,  // causal = true for autoregressive
+            &q_tensor, &k_tensor, &v_tensor, self.scale,
+            true, // causal = true for autoregressive
         )?;
 
         // Convert back to Candle tensor for the rest of the computation
@@ -1103,7 +1168,7 @@ impl LlamaAttention {
 
         // 5. Reshape back: [batch, heads, seq, head_dim] -> [batch, seq, heads * head_dim]
         let attn_output = attn_output
-            .transpose(1, 2)?  // [batch, seq, heads, head_dim]
+            .transpose(1, 2)? // [batch, seq, heads, head_dim]
             .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
 
         let attn_output = Tensor::from_candle(attn_output);
@@ -1150,21 +1215,34 @@ impl LlamaAttention {
 
         let q_reshaped = q_candle
             .reshape(&[batch_size, new_seq_len, self.num_heads, self.head_dim])?
-            .transpose(1, 2)?;  // [batch, heads, new_seq, head_dim]
+            .transpose(1, 2)?; // [batch, heads, new_seq, head_dim]
 
         let k_reshaped = k_candle
-            .reshape(&[batch_size, new_seq_len, self.num_key_value_heads, self.head_dim])?
-            .transpose(1, 2)?;  // [batch, kv_heads, new_seq, head_dim]
+            .reshape(&[
+                batch_size,
+                new_seq_len,
+                self.num_key_value_heads,
+                self.head_dim,
+            ])?
+            .transpose(1, 2)?; // [batch, kv_heads, new_seq, head_dim]
 
         let v_reshaped = v_candle
-            .reshape(&[batch_size, new_seq_len, self.num_key_value_heads, self.head_dim])?
-            .transpose(1, 2)?;  // [batch, kv_heads, new_seq, head_dim]
+            .reshape(&[
+                batch_size,
+                new_seq_len,
+                self.num_key_value_heads,
+                self.head_dim,
+            ])?
+            .transpose(1, 2)?; // [batch, kv_heads, new_seq, head_dim]
 
         // 3. Apply RoPE with position offset
         let (q_with_rope, k_with_rope) = apply_rope_with_offset(
-            &q_reshaped, &k_reshaped,
-            new_seq_len, self.head_dim, rope_theta,
-            position_offset
+            &q_reshaped,
+            &k_reshaped,
+            new_seq_len,
+            self.head_dim,
+            rope_theta,
+            position_offset,
         )?;
 
         // 4. Handle GQA expansion for K before caching (expand once, cache expanded)
@@ -1172,11 +1250,23 @@ impl LlamaAttention {
         let (k_expanded, v_expanded) = if num_groups > 1 {
             let k_rep = k_with_rope
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, new_seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    new_seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, new_seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, new_seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    new_seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, new_seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -1240,9 +1330,11 @@ impl LlamaAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // 9. Reshape back: [batch, heads, new_seq, head_dim] -> [batch, new_seq, heads * head_dim]
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, new_seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            new_seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -1269,7 +1361,8 @@ impl LlamaAttention {
         // Fall back to QMatMul
         if let Some(ref qmatmul) = quantized {
             let input_candle = input.to_candle()?;
-            let output = qmatmul.forward(&input_candle)
+            let output = qmatmul
+                .forward(&input_candle)
                 .map_err(|e| anyhow::anyhow!("QMatMul forward failed: {}", e))?;
             return Ok(Tensor::from_candle(output));
         }
@@ -1278,11 +1371,17 @@ impl LlamaAttention {
     }
 
     /// Helper: use QMatMul when available, fall back to F32 matmul
-    fn quantized_matmul(&self, input: &Tensor, weight: &Tensor, quantized: &Option<Arc<QMatMul>>) -> Result<Tensor> {
+    fn quantized_matmul(
+        &self,
+        input: &Tensor,
+        weight: &Tensor,
+        quantized: &Option<Arc<QMatMul>>,
+    ) -> Result<Tensor> {
         if let Some(ref qmatmul) = quantized {
             // Use quantized matmul
             let input_candle = input.to_candle()?;
-            let output = qmatmul.forward(&input_candle)
+            let output = qmatmul
+                .forward(&input_candle)
                 .map_err(|e| anyhow::anyhow!("QMatMul forward failed: {}", e))?;
             Ok(Tensor::from_candle(output))
         } else {
@@ -1302,10 +1401,7 @@ impl LlamaAttention {
 
 /// SIMD-accelerated matrix multiplication for QuantizedTensor
 #[cfg(feature = "simd")]
-fn simd_matmul(
-    input: &Tensor,
-    weight: &crate::simd::quant::QuantizedTensor,
-) -> Result<Tensor> {
+fn simd_matmul(input: &Tensor, weight: &crate::simd::quant::QuantizedTensor) -> Result<Tensor> {
     use crate::simd::get_simd_backend;
     use crate::simd::matmul::gemm::q4_gemm;
 
@@ -1318,7 +1414,7 @@ fn simd_matmul(
 
     // Determine M (batch size * sequence length)
     let m = if shape.len() >= 2 {
-        shape[..shape.len()-1].iter().product()
+        shape[..shape.len() - 1].iter().product()
     } else {
         1
     };
@@ -1338,7 +1434,7 @@ fn simd_matmul(
     let output_candle = candle_core::Tensor::from_vec(output, &[m, n], device)?;
 
     // Reshape to match expected output shape
-    let mut out_shape = shape[..shape.len()-1].to_vec();
+    let mut out_shape = shape[..shape.len() - 1].to_vec();
     out_shape.push(n);
     let output_reshaped = output_candle.reshape(out_shape.as_slice())?;
 
@@ -1347,9 +1443,21 @@ fn simd_matmul(
 
 impl LlamaMLP {
     fn new(config: &LlamaConfig, device: &Device) -> Result<Self> {
-        let gate_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let up_proj = ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?;
-        let down_proj = ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?;
+        let gate_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let up_proj = ops_fn::zeros(
+            &[config.hidden_size, config.intermediate_size],
+            DataType::Float32,
+            device,
+        )?;
+        let down_proj = ops_fn::zeros(
+            &[config.intermediate_size, config.hidden_size],
+            DataType::Float32,
+            device,
+        )?;
 
         Ok(Self {
             gate_proj,
@@ -1370,7 +1478,8 @@ impl LlamaMLP {
 
     fn forward(&self, hidden_states: &Tensor) -> Result<Tensor> {
         // 1. Gate and up projections (use quantized if available)
-        let gate_output = self.quantized_matmul(hidden_states, &self.gate_proj, &self.gate_proj_q)?;
+        let gate_output =
+            self.quantized_matmul(hidden_states, &self.gate_proj, &self.gate_proj_q)?;
         let up_output = self.quantized_matmul(hidden_states, &self.up_proj, &self.up_proj_q)?;
 
         // 2. Apply activation and gating (fused for SiLU, separate for others)
@@ -1384,7 +1493,12 @@ impl LlamaMLP {
                 let gate_activated = ops_fn::gelu(&gate_output)?;
                 ops_fn::mul(&gate_activated, &up_output)?
             }
-            _ => return Err(anyhow::anyhow!("Unsupported activation: {}", self.hidden_act)),
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Unsupported activation: {}",
+                    self.hidden_act
+                ))
+            }
         };
 
         // 3. Down projection (use quantized if available)
@@ -1410,7 +1524,8 @@ impl LlamaMLP {
         // Fall back to QMatMul
         if let Some(ref qmatmul) = quantized {
             let input_candle = input.to_candle()?;
-            let output = qmatmul.forward(&input_candle)
+            let output = qmatmul
+                .forward(&input_candle)
                 .map_err(|e| anyhow::anyhow!("QMatMul forward failed: {}", e))?;
             return Ok(Tensor::from_candle(output));
         }
@@ -1419,11 +1534,17 @@ impl LlamaMLP {
     }
 
     /// Helper: use QMatMul when available, fall back to F32 matmul
-    fn quantized_matmul(&self, input: &Tensor, weight: &Tensor, quantized: &Option<Arc<QMatMul>>) -> Result<Tensor> {
+    fn quantized_matmul(
+        &self,
+        input: &Tensor,
+        weight: &Tensor,
+        quantized: &Option<Arc<QMatMul>>,
+    ) -> Result<Tensor> {
         if let Some(ref qmatmul) = quantized {
             // Use quantized matmul
             let input_candle = input.to_candle()?;
-            let output = qmatmul.forward(&input_candle)
+            let output = qmatmul
+                .forward(&input_candle)
                 .map_err(|e| anyhow::anyhow!("QMatMul forward failed: {}", e))?;
             Ok(Tensor::from_candle(output))
         } else {

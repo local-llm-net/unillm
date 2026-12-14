@@ -8,10 +8,10 @@
 //! - scale_depth / sqrt(num_layers) scaling per layer
 //! - tied embeddings with transpose for lm_head
 
-use crate::model_config;
 use super::traits::*;
+use crate::model_config;
 use anyhow::Result;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 
 model_config!(MiniCPMConfig {
     vocab_size: usize = 122753,
@@ -160,13 +160,21 @@ impl Model for MiniCPMModelV2 {
 
     fn new(config: MiniCPMConfig) -> Result<Self> {
         let device = Device::CPU;
-        let embed_tokens = ops_fn::zeros(&[config.vocab_size, config.hidden_size], DataType::Float32, &device)?;
+        let embed_tokens = ops_fn::zeros(
+            &[config.vocab_size, config.hidden_size],
+            DataType::Float32,
+            &device,
+        )?;
         let norm = ops_fn::zeros(&[config.hidden_size], DataType::Float32, &device)?;
 
         let lm_head = if config.tie_word_embeddings {
             None
         } else {
-            Some(ops_fn::zeros(&[config.hidden_size, config.vocab_size], DataType::Float32, &device)?)
+            Some(ops_fn::zeros(
+                &[config.hidden_size, config.vocab_size],
+                DataType::Float32,
+                &device,
+            )?)
         };
 
         let mut layers = Vec::new();
@@ -174,7 +182,14 @@ impl Model for MiniCPMModelV2 {
             layers.push(MiniCPMDecoderLayer::new(&config, &device, layer_idx)?);
         }
 
-        Ok(Self { config, device, embed_tokens, layers, norm, lm_head })
+        Ok(Self {
+            config,
+            device,
+            embed_tokens,
+            layers,
+            norm,
+            lm_head,
+        })
     }
 
     fn from_weights(config: MiniCPMConfig, weights: ModelWeights) -> Result<Self> {
@@ -221,7 +236,8 @@ impl Model for MiniCPMModelV2 {
         }
 
         // Final normalization
-        hidden_states = ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
+        hidden_states =
+            ops_fn::layer_norm(&hidden_states, &self.norm, None, self.config.rms_norm_eps)?;
 
         // Language modeling head
         let logits = if let Some(ref lm_head) = self.lm_head {
@@ -237,7 +253,10 @@ impl Model for MiniCPMModelV2 {
         // Apply final scaling (MiniCPM specific - inverse of embedding scale)
         let logits = ops_fn::scale(&logits, 1.0 / self.config.scale_emb)?;
 
-        Ok(ModelOutputs::Logits { logits, hidden_states: Some(hidden_states) })
+        Ok(ModelOutputs::Logits {
+            logits,
+            hidden_states: Some(hidden_states),
+        })
     }
 
     fn generate(&self, prompt: &str, config: &GenerationConfig) -> Result<String> {
@@ -252,7 +271,8 @@ impl Model for MiniCPMModelV2 {
         for _ in 0..config.max_new_tokens {
             // Create input tensor from current tokens
             let tokens_i64: Vec<i64> = tokens.iter().map(|&t| t as i64).collect();
-            let input_tensor = Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
+            let input_tensor =
+                Tensor::from_i64_slice(&tokens_i64, &[1, tokens.len()], &self.device)?;
 
             let inputs = ModelInputs::Text {
                 input_ids: input_tensor,
@@ -282,9 +302,7 @@ impl Model for MiniCPMModelV2 {
                     .squeeze(0)?
             } else {
                 let seq_len = shape[0];
-                logits_candle
-                    .narrow(0, seq_len - 1, 1)?
-                    .squeeze(0)?
+                logits_candle.narrow(0, seq_len - 1, 1)?.squeeze(0)?
             };
 
             // Convert to probabilities and sample
@@ -292,14 +310,13 @@ impl Model for MiniCPMModelV2 {
 
             let next_token = if config.do_sample && config.temperature > 0.0 {
                 // Temperature sampling
-                let scaled: Vec<f32> = logits_vec.iter()
-                    .map(|&x| x / config.temperature)
-                    .collect();
+                let scaled: Vec<f32> = logits_vec.iter().map(|&x| x / config.temperature).collect();
 
                 // Softmax
                 let max_val = scaled.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                 let exp_sum: f32 = scaled.iter().map(|&x| (x - max_val).exp()).sum();
-                let probs: Vec<f32> = scaled.iter()
+                let probs: Vec<f32> = scaled
+                    .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
@@ -343,13 +360,20 @@ impl Model for MiniCPMModelV2 {
         Ok(tokenizer.decode(&tokens))
     }
 
-    fn config(&self) -> &Self::Config { &self.config }
+    fn config(&self) -> &Self::Config {
+        &self.config
+    }
 
     fn memory_requirements(&self) -> MemoryRequirements {
-        let param_size = (self.config.vocab_size * self.config.hidden_size +
-                         self.config.num_hidden_layers * self.config.hidden_size * self.config.hidden_size * 4) * 4;
+        let param_size = (self.config.vocab_size * self.config.hidden_size
+            + self.config.num_hidden_layers
+                * self.config.hidden_size
+                * self.config.hidden_size
+                * 4)
+            * 4;
         MemoryRequirements {
-            gpu_memory: param_size, cpu_memory: param_size / 4,
+            gpu_memory: param_size,
+            cpu_memory: param_size / 4,
             kv_cache_memory: self.config.max_position_embeddings * self.config.hidden_size * 2 * 4,
             peak_memory: param_size + param_size / 2,
         }
@@ -378,12 +402,21 @@ impl MiniCPMDecoderLayer {
             self_attn: MiniCPMAttention::new(config, device)?,
             mlp: MiniCPMMLP::new(config, device)?,
             input_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
-            post_attention_layernorm: ops_fn::zeros(&[config.hidden_size], DataType::Float32, device)?,
+            post_attention_layernorm: ops_fn::zeros(
+                &[config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             scale,
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, _attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        _attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         let residual = hidden_states.clone();
 
         // Pre-attention normalization
@@ -398,7 +431,8 @@ impl MiniCPMDecoderLayer {
 
         // Pre-MLP normalization
         let residual = hidden_states.clone();
-        let normed = ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-5)?;
+        let normed =
+            ops_fn::layer_norm(&hidden_states, &self.post_attention_layernorm, None, 1e-5)?;
 
         // MLP
         let mlp_output = self.mlp.forward(&normed)?;
@@ -441,10 +475,26 @@ impl MiniCPMAttention {
         let scale = 1.0 / (head_dim as f32).sqrt();
 
         Ok(Self {
-            q_proj: ops_fn::zeros(&[config.hidden_size, num_heads * head_dim], DataType::Float32, device)?,
-            k_proj: ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?,
-            v_proj: ops_fn::zeros(&[config.hidden_size, num_key_value_heads * head_dim], DataType::Float32, device)?,
-            o_proj: ops_fn::zeros(&[num_heads * head_dim, config.hidden_size], DataType::Float32, device)?,
+            q_proj: ops_fn::zeros(
+                &[config.hidden_size, num_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            k_proj: ops_fn::zeros(
+                &[config.hidden_size, num_key_value_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            v_proj: ops_fn::zeros(
+                &[config.hidden_size, num_key_value_heads * head_dim],
+                DataType::Float32,
+                device,
+            )?,
+            o_proj: ops_fn::zeros(
+                &[num_heads * head_dim, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             num_heads,
             num_key_value_heads,
             head_dim,
@@ -452,7 +502,12 @@ impl MiniCPMAttention {
         })
     }
 
-    fn forward(&self, hidden_states: &Tensor, _attention_mask: Option<&Tensor>, rope_theta: f32) -> Result<Tensor> {
+    fn forward(
+        &self,
+        hidden_states: &Tensor,
+        _attention_mask: Option<&Tensor>,
+        rope_theta: f32,
+    ) -> Result<Tensor> {
         // Get batch and sequence length from hidden_states shape
         let shape = hidden_states.shape();
         let (batch_size, seq_len, _hidden_size) = if shape.len() == 3 {
@@ -486,18 +541,31 @@ impl MiniCPMAttention {
             .transpose(1, 2)?;
 
         // 3. Apply RoPE (Rotary Position Embedding) to Q and K
-        let (q_with_rope, k_with_rope) = apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
+        let (q_with_rope, k_with_rope) =
+            apply_rope(&q_reshaped, &k_reshaped, seq_len, self.head_dim, rope_theta)?;
 
         // 4. Handle GQA (Grouped Query Attention) - repeat K/V heads to match Q heads
         let num_groups = self.num_heads / self.num_key_value_heads;
         let (k_expanded, v_expanded) = if num_groups > 1 {
             let k_rep = k_with_rope
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             let v_rep = v_reshaped
                 .unsqueeze(2)?
-                .broadcast_as(&[batch_size, self.num_key_value_heads, num_groups, seq_len, self.head_dim])?
+                .broadcast_as(&[
+                    batch_size,
+                    self.num_key_value_heads,
+                    num_groups,
+                    seq_len,
+                    self.head_dim,
+                ])?
                 .reshape(&[batch_size, self.num_heads, seq_len, self.head_dim])?;
             (k_rep, v_rep)
         } else {
@@ -537,9 +605,11 @@ impl MiniCPMAttention {
         let attn_output = attention_weights.matmul(&v_contiguous)?;
 
         // 6. Reshape back
-        let attn_output = attn_output
-            .transpose(1, 2)?
-            .reshape(&[batch_size, seq_len, self.num_heads * self.head_dim])?;
+        let attn_output = attn_output.transpose(1, 2)?.reshape(&[
+            batch_size,
+            seq_len,
+            self.num_heads * self.head_dim,
+        ])?;
 
         let attn_output = Tensor::from_candle(attn_output);
 
@@ -580,9 +650,21 @@ impl MiniCPMAttention {
 impl MiniCPMMLP {
     fn new(config: &MiniCPMConfig, device: &Device) -> Result<Self> {
         Ok(Self {
-            gate_proj: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            up_proj: ops_fn::zeros(&[config.hidden_size, config.intermediate_size], DataType::Float32, device)?,
-            down_proj: ops_fn::zeros(&[config.intermediate_size, config.hidden_size], DataType::Float32, device)?,
+            gate_proj: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            up_proj: ops_fn::zeros(
+                &[config.hidden_size, config.intermediate_size],
+                DataType::Float32,
+                device,
+            )?,
+            down_proj: ops_fn::zeros(
+                &[config.intermediate_size, config.hidden_size],
+                DataType::Float32,
+                device,
+            )?,
             hidden_act: config.hidden_act.clone(),
         })
     }
@@ -596,7 +678,12 @@ impl MiniCPMMLP {
         let gate_activated = match self.hidden_act.as_str() {
             "silu" | "swish" => ops_fn::silu(&gate_output)?,
             "gelu" => ops_fn::gelu(&gate_output)?,
-            _ => return Err(anyhow::anyhow!("Unsupported activation: {}", self.hidden_act)),
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "Unsupported activation: {}",
+                    self.hidden_act
+                ))
+            }
         };
 
         // 3. Element-wise multiplication (gating)
