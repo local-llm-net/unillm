@@ -390,12 +390,15 @@ mod tests {
 
     #[test]
     fn test_cache_hit_rate() {
-        METRICS.cache_hit(true);
-        METRICS.cache_hit(true);
-        METRICS.cache_hit(false);
+        // Use a private instance: the global METRICS is shared with tests
+        // running in parallel, which makes the expected ratio racy.
+        let metrics = SimpleMetrics::new();
+        metrics.cache_hit(true);
+        metrics.cache_hit(true);
+        metrics.cache_hit(false);
 
-        let stats = METRICS.get_stats();
-        if METRICS.is_enabled() {
+        let stats = metrics.get_stats();
+        if metrics.is_enabled() {
             // Should be around 66.67% (2 hits out of 3 total)
             assert!(stats.cache_hit_rate > 60.0 && stats.cache_hit_rate < 70.0);
         }
