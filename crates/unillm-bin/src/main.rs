@@ -434,16 +434,16 @@ async fn main() -> Result<()> {
             timeout,
             engine,
         }) => {
-            return serve(
-                model,
+            return serve(ServeOptions {
+                model_name: model,
                 host,
-                *port,
-                *concurrency,
-                *ctx_size,
+                port: *port,
+                concurrency: *concurrency,
+                ctx_size: *ctx_size,
                 gpu,
-                *timeout,
-                *engine,
-            )
+                timeout_secs: *timeout,
+                use_engine: *engine,
+            })
             .await;
         }
         None => {}
@@ -474,7 +474,7 @@ async fn main() -> Result<()> {
 
 async fn resolve_model_path(model: &str) -> Result<PathBuf> {
     let path = Path::new(model);
-    if path.exists() && path.extension().map_or(false, |e| e == "gguf") {
+    if path.exists() && path.extension().is_some_and(|e| e == "gguf") {
         return Ok(path.to_path_buf());
     }
 
@@ -894,16 +894,29 @@ fn list_models() -> Result<()> {
 // Serve Command
 // ============================================================================
 
-async fn serve(
-    model_name: &str,
-    host: &str,
+/// Options for the `serve` command.
+struct ServeOptions<'a> {
+    model_name: &'a str,
+    host: &'a str,
     port: u16,
     concurrency: usize,
     ctx_size: usize,
-    gpu: &str,
+    gpu: &'a str,
     timeout_secs: u64,
     use_engine: bool,
-) -> Result<()> {
+}
+
+async fn serve(opts: ServeOptions<'_>) -> Result<()> {
+    let ServeOptions {
+        model_name,
+        host,
+        port,
+        concurrency,
+        ctx_size,
+        gpu,
+        timeout_secs,
+        use_engine,
+    } = opts;
     let mut metrics = GenerationMetrics::new();
     let model_path = resolve_model_path(model_name).await?;
     let (runner, arch, ctx) = load_model_runner(&model_path, ctx_size, gpu, &mut metrics)?;
