@@ -2,12 +2,16 @@
 
 **A modular LLM inference runtime in Rust — 47 architectures behind one `Model` trait.**
 
+LLaMA is validated end-to-end with real weights. The other 46 architectures are implemented and pass unit tests with
+dummy tensors, but are still awaiting validation with real weights. Trying one with a real GGUF file is the most useful
+way to help: see [#34](https://github.com/local-llm-net/unillm/issues/34).
+
 [![crates.io](https://img.shields.io/crates/v/unillm-runtime.svg)](https://crates.io/crates/unillm-runtime)
 [![docs.rs](https://img.shields.io/docsrs/unillm-runtime)](https://docs.rs/unillm-runtime)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml/badge.svg)](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml)
 
-**[Website](https://unillm.local-llm.net)** · **[Docs](https://docs.local-llm.net/unillm/)** · **[GitHub](https://github.com/local-llm-net/unillm)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)**
+**[Docs](https://github.com/local-llm-net/unillm/tree/main/documentation/docs)** · **[GitHub](https://github.com/local-llm-net/unillm)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)** · [local-llm.net](https://www.local-llm.net) (project site and hosted docs coming soon)
 
 ![Terminal output of unillm loading TinyLlama 1.1B from the Ollama cache, detecting the llama architecture, greedily completing "The sun rises in the" with eight tokens on CPU, and printing load, prompt-eval, and generation timings](docs/images/unillm-generate-tinyllama.png)
 
@@ -15,7 +19,7 @@
 
 ## Why unillm
 
-unillm is a unified, type-safe inference runtime for large language models. Every one of its 47 supported
+unillm is a unified, type-safe inference runtime for large language models. Every one of its 47 implemented
 architectures implements the same `Model` trait, so a single code path drives them all — no per-model glue, no
 framework lock-in. Weights load through one format-agnostic loader (GGUF and SafeTensors today); tensor ops sit
 behind a device abstraction (CPU today, with CUDA and Metal backends available through Candle feature flags). The
@@ -27,6 +31,14 @@ a `forward()` pass — not a fork.
 - **Format-agnostic** — GGUF (including quantized Q4/Q8 files) and SafeTensors weights load through one `UnifiedWeightLoader`.
 - **Built to scale** — a hybrid KV cache (RadixAttention + PagedAttention) and a continuous-batching scheduler in the box.
 - **Ollama-compatible CLI** — pull models by name from the Ollama registry, run them, or serve an OpenAI-compatible API.
+
+### How unillm compares
+
+[candle](https://github.com/huggingface/candle), which unillm builds on for tensor ops and devices, ships one example
+program per model. [mistral.rs](https://github.com/EricLBuehler/mistral.rs) is a mature Rust inference engine with
+quantized and GPU inference. unillm is earlier: it runs on CPU and dequantizes GGUF weights to f32. Its focus is
+putting every architecture behind one `Model` trait, one weight loader, an Ollama-registry CLI and an OpenAI-compatible
+server, so adding an architecture means a config macro and a `forward()` pass.
 
 ## Install
 
@@ -185,6 +197,20 @@ architecture.
 
 MIT — see [LICENSE](LICENSE) for details.
 
+## Which local-llm.net project should I use?
+
+| If you want to... | Use |
+|---|---|
+| Run local models today: a production server and in-process bindings, backed by llama.cpp | [mullama](https://github.com/local-llm-net/mullama) |
+| Run many model architectures in pure Rust | [unillm](https://github.com/local-llm-net/unillm) |
+| Understand GPU serving, with every inference step an inspectable micro-op | [rullur](https://github.com/local-llm-net/rullur) |
+| Measure honestly: evaluation methodology and AOT-compiled deployment bundles | [smid](https://github.com/local-llm-net/smid) |
+| Run GGUF models from .NET | [llmdot](https://github.com/local-llm-net/llmdot) |
+| Run models on-device in a Flutter / mobile app | [llamafu](https://github.com/local-llm-net/llamafu) |
+| Use a desktop app to chat with local models and your documents | [clowd](https://github.com/local-llm-net/clowd) |
+| Explore an experiment: LLM inference in a bare-metal unikernel | [cllm](https://github.com/local-llm-net/cllm) |
+| Learn how LLMs work by building one | [zigllm](https://github.com/local-llm-net/zigllm) |
+
 ---
 
 ## Part of the local-llm.net stack
@@ -194,15 +220,15 @@ MIT — see [LICENSE](LICENSE) for details.
 | Project | Language | What it does |
 |---|---|---|
 | [mullama](https://github.com/local-llm-net/mullama) | Python · Node · Go · PHP · Rust · C | Local LLM runtime & server, drop-in Ollama alternative |
-| unillm **(this project)** | Rust | Modular inference runtime, 47 architectures |
+| unillm **(this project)** | Rust | Modular pure-Rust inference runtime, 47 architectures implemented (LLaMA validated with real weights) |
 | [llamafu](https://github.com/local-llm-net/llamafu) | Dart / Flutter | On-device inference for mobile apps |
 | [llmdot](https://github.com/local-llm-net/llmdot) | C# / .NET | Local GGUF inference for the .NET ecosystem |
-| [cllm](https://github.com/local-llm-net/cllm) | C | Bare-metal unikernel — boots straight into inference |
+| [cllm](https://github.com/local-llm-net/cllm) | C | Bare-metal unikernel — boots and serves HTTP; linking inference in is in progress |
 | [zigllm](https://github.com/local-llm-net/zigllm) | Zig | Learn LLMs by building one, from tensors to text |
 | [clowd](https://github.com/local-llm-net/clowd) | Rust / Tauri | CPU-first desktop AI assistant with document RAG and MCP tools |
 | [rullur](https://github.com/local-llm-net/rullur) | Rust | Transparent inference engine, every step an inspectable micro-op |
 | [smid](https://github.com/local-llm-net/smid) | Rust | Compile a known LLM deployment into an immutable .smid bundle |
 
-🌐 [www.local-llm.net](https://www.local-llm.net) · 📚 [docs.local-llm.net](https://docs.local-llm.net) · 🐙 [github.com/local-llm-net](https://github.com/local-llm-net)
+🌐 [www.local-llm.net](https://www.local-llm.net) · 📚 docs.local-llm.net (coming soon) · 🐙 [github.com/local-llm-net](https://github.com/local-llm-net)
 
 ---

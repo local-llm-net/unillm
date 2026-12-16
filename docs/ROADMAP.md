@@ -15,13 +15,12 @@ This document is an honest assessment of where UniLLM is today, what works, what
 - **SIMD kernels** -- AVX2, AVX-512, and NEON implementations for quantized matmul, RMSNorm, RoPE, SwiGLU.
 - **Scheduler** -- Request scheduling with continuous batching, chunked prefill, admission control.
 - **Tests** -- 201 tests pass across all workspace crates.
+- **HTTP server** -- `unillm serve` exposes an OpenAI-compatible API (`/v1/chat/completions` with SSE streaming, `/v1/completions`, `/v1/models`, `/health`).
 
 ### What doesn't work yet
 
 - **GPU acceleration** -- All inference runs on CPU. The tensor abstraction supports CUDA and Metal via Candle feature flags, but no GPU-specific optimization has been done.
 - **Most model architectures are untested with real weights** -- Only LLaMA has been validated end-to-end with actual GGUF models. The other 46 architectures have correct forward pass implementations (verified with unit tests using dummy tensors) but have not been tested with real model weights.
-- **No HTTP server** -- There is no API server. Inference is CLI-only or programmatic.
-- **No streaming generation** -- Tokens are generated sequentially but not streamed to clients (the CLI does print tokens as they're produced).
 - **Advanced sampling** -- No repetition penalty, beam search, or min-p sampling.
 - **Quantized inference without dequantization** -- GGUF weights are currently dequantized to f32 before inference. Running quantized matmul directly on Q4/Q8 data is not yet implemented.
 - **KV cache integration with inference** -- The KV cache system is implemented and tested but not yet wired into the generation loop for token reuse.
@@ -43,8 +42,8 @@ Enable CUDA and Metal backends via Candle feature flags. Profile and optimize th
 ### 3. Wire KV cache into generation
 Connect the existing `KVCache` / `LayerKVCache` into the autoregressive generation loop to avoid recomputing K/V for previous tokens.
 
-### 4. HTTP API server
-Add an OpenAI-compatible API endpoint (`/v1/chat/completions`) using the existing axum dependency. Support streaming via SSE.
+### 4. HTTP API server (done)
+`unillm serve` provides OpenAI-compatible endpoints with SSE streaming (`crates/runtime/src/server.rs`).
 
 ### 5. Cargo publish readiness
 Rename crates to `unillm-*` namespace, add proper metadata, ensure all crate Cargo.toml files are publish-ready.
