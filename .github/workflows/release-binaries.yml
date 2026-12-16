@@ -32,7 +32,8 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, archive: tar.gz }
-          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, archive: tar.gz }
+          # No aarch64 Linux build: lax 0.16 (ndarray-linalg) assumes c_char is i8
+          # and fails to compile where it is u8 (aarch64-unknown-linux-gnu).
           - { os: macos-15, target: aarch64-apple-darwin, archive: tar.gz }
           - { os: macos-15-intel, target: x86_64-apple-darwin, archive: tar.gz }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip }
@@ -127,7 +128,7 @@ jobs:
           PRERELEASE=""
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then PRERELEASE="--prerelease"; fi
           cat > notes.md <<'NOTES'
-          Prebuilt `unillm` binaries (CPU builds) for Linux x86_64/aarch64 (glibc 2.35+), macOS arm64/x86_64 and Windows x86_64.
+          Prebuilt `unillm` binaries (CPU builds) for Linux x86_64 (glibc 2.35+), macOS arm64/x86_64 and Windows x86_64.
 
           Verify a download: `sha256sum -c SHA256SUMS.txt --ignore-missing` and `gh attestation verify <archive> -R local-llm-net/unillm`.
 
