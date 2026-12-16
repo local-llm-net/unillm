@@ -40,7 +40,10 @@ The crate's library name is `runtime`, so import it as `use runtime::...`. The c
 [`unillm-inference`](https://crates.io/crates/unillm-inference), [`unillm-kv`](https://crates.io/crates/unillm-kv), and
 [`unillm-scheduler`](https://crates.io/crates/unillm-scheduler) are published too.
 
-The `unillm` command-line tool isn't on crates.io yet. Build it from source:
+The `unillm` command-line tool isn't on crates.io (the `unillm` crate name belongs to another project).
+Download a prebuilt binary for Linux x86_64, macOS (Apple Silicon, Intel) or Windows x86_64 from the
+[latest GitHub release](https://github.com/local-llm-net/unillm/releases/latest); each release has `SHA256SUMS.txt` and
+build provenance (`gh attestation verify <archive> -R local-llm-net/unillm`). Or build it from source:
 
 ```bash
 git clone https://github.com/local-llm-net/unillm.git
