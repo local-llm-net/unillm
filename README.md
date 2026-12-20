@@ -10,6 +10,7 @@ way to help: see [#34](https://github.com/local-llm-net/unillm/issues/34).
 [![docs.rs](https://img.shields.io/docsrs/unillm-runtime)](https://docs.rs/unillm-runtime)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml/badge.svg)](https://github.com/local-llm-net/unillm/actions/workflows/ci.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/local-llm-net/unillm/badge)](https://scorecard.dev/viewer/?uri=github.com/local-llm-net/unillm)
 
 **[Docs](https://github.com/local-llm-net/unillm/tree/main/documentation/docs)** · **[GitHub](https://github.com/local-llm-net/unillm)** · **[crates.io](https://crates.io/crates/unillm-runtime)** · **[API docs](https://docs.rs/unillm-runtime)** · [local-llm.net](https://www.local-llm.net) (project site and hosted docs coming soon)
 
