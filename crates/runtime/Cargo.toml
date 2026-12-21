@@ -43,7 +43,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 
 # Math operations
 num-traits = "0.2"
-blas = "0.22"
+blas = "0.23"
 
 # Serialization and configuration
 serde = { version = "1.0", features = ["derive"] }
