@@ -27,7 +27,7 @@ performance = ["simd"]
 [dependencies]
 # Basic model loading
 safetensors = "0.6.2"
-ndarray = "0.16.1"
+ndarray = "0.17.2"
 ndarray-linalg = "0.16.0"
 
 # GPU acceleration (features enabled when drivers available)
