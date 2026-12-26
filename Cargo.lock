@@ -5176,7 +5176,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "prettytable-rs",
- "rand 0.8.8",
+ "rand 0.9.5",
  "rayon",
  "reqwest",
  "safetensors 0.6.2",
