@@ -1539,6 +1539,9 @@ impl DataType {
             DType::U8 => DataType::Int8,
             DType::F64 => DataType::Float32,
             DType::U32 => DataType::Int32,
+            DType::I16 | DType::I32 => DataType::Int32,
+            // F8/F6/F4 and any later candle dtypes: treat like F64, as f32 data.
+            _ => DataType::Float32,
         }
     }
 }
