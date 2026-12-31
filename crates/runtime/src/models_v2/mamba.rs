@@ -291,8 +291,8 @@ impl Model for MambaModelV2 {
                     .collect();
 
                 // Sample from distribution
-                let mut rng = rand::thread_rng();
-                let random_val: f32 = rng.gen();
+                let mut rng = rand::rng();
+                let random_val: f32 = rng.random();
                 let mut cumulative = 0.0;
                 let mut sampled = 0u32;
 

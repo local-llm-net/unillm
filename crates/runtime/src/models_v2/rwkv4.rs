@@ -268,8 +268,8 @@ impl Model for Rwkv4ModelV2 {
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
-                let mut rng = rand::thread_rng();
-                let random_val: f32 = rng.gen();
+                let mut rng = rand::rng();
+                let random_val: f32 = rng.random();
                 let mut cumulative = 0.0;
                 let mut sampled = 0u32;
 
