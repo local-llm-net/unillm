@@ -32,8 +32,8 @@ ndarray-linalg = "0.16.0"
 
 # GPU acceleration (features enabled when drivers available)
 # Enable with: --features cuda,metal
-candle-core = "0.8"
-candle-nn = "0.8"
+candle-core = "0.11"
+candle-nn = "0.11"
 
 # Async traits
 async-trait = "0.1"
@@ -106,7 +106,7 @@ mime = "0.3"
 bytes = "1.0"
 
 # Re-add candle for tensor operations
-candle-transformers = "0.8"
+candle-transformers = "0.11"
 
 # Tokenization (HuggingFace tokenizers)
 tokenizers = "0.20"
