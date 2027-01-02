@@ -7,7 +7,7 @@ This document is an honest assessment of where UniLLM is today, what works, what
 ### What works
 
 - **LLaMA inference end-to-end** -- Download a model from Ollama, load GGUF weights, tokenize, run forward pass, generate text. The `unillm generate` CLI does this.
-- **Weight loading** -- GGUF (with dequantization for Q4_0, Q8_0, etc.), SafeTensors, and PyTorch formats via `UnifiedWeightLoader`.
+- **Weight loading** -- GGUF (with dequantization for Q4_0, Q8_0, etc.) and SafeTensors via `UnifiedWeightLoader`. PyTorch checkpoints are detected but must be converted to SafeTensors or GGUF before loading.
 - **Tokenization** -- GGUF-based tokenizer with byte-level fallback, HuggingFace tokenizer support.
 - **Sampling** -- Greedy, temperature, and top-p (nucleus) sampling.
 - **47 model architectures defined** -- All implement the `Model` trait with `forward()` and `generate()` methods using the `model_config!` macro.

@@ -459,28 +459,10 @@ impl WeightLoader for SafeTensorsWeightLoader {
 }
 
 impl WeightLoader for PyTorchWeightLoader {
-    fn load_weights(&self, path: &Path) -> Result<ModelWeights> {
-        println!("Loading PyTorch weights from: {}", path.display());
-
-        // Placeholder implementation
-        // Real implementation would use PyTorch bindings or pickle parsing
-
-        let mut tensors = HashMap::new();
-
-        // Create placeholder tensors
-        let storage = Arc::new(CpuStorage::zeros(2048 * 4));
-        let tensor = Tensor::new(vec![512, 4], DataType::Float32, Device::CPU, storage);
-
-        tensors.insert("pytorch_weight".to_string(), tensor);
-
-        let metadata = WeightMetadata {
-            architecture: "unknown".to_string(),
-            total_params: tensors.len(),
-            format: WeightFormat::PyTorch,
-            dtype: "float32".to_string(),
-        };
-
-        Ok(ModelWeights::new(tensors, metadata))
+    fn load_weights(&self, _path: &Path) -> Result<ModelWeights> {
+        anyhow::bail!(
+            "PyTorch checkpoints are not supported yet. Convert the checkpoint to SafeTensors or GGUF."
+        )
     }
 
     fn supports(&self, path: &Path) -> bool {
@@ -889,6 +871,28 @@ mod tests {
         assert!(formats.contains(&"SafeTensors"));
         assert!(formats.contains(&"PyTorch"));
         assert!(formats.contains(&"GGUF"));
+    }
+
+    #[test]
+    fn pytorch_checkpoints_report_conversion_options() {
+        let loader = UnifiedWeightLoader::new();
+
+        for filename in ["pytorch_model.bin", "model.pt"] {
+            let dir = tempdir().unwrap();
+            let file = dir.path().join(filename);
+            std::fs::write(&file, []).unwrap();
+
+            for path in [dir.path(), file.as_path()] {
+                assert_eq!(loader.detect_format(path), Some("PyTorch"));
+                let Err(error) = loader.load_weights(path) else {
+                    panic!("unexpected success loading {filename}");
+                };
+                let message = error.to_string();
+                assert!(message.contains("PyTorch checkpoints are not supported"));
+                assert!(message.contains("SafeTensors"));
+                assert!(message.contains("GGUF"));
+            }
+        }
     }
 
     #[test]
