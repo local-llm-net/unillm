@@ -217,8 +217,8 @@ impl Model for GPTJModelV2 {
                     .iter()
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
-                let mut rng = rand::thread_rng();
-                let r: f32 = rng.gen();
+                let mut rng = rand::rng();
+                let r: f32 = rng.random();
                 let mut cum = 0.0;
                 let mut sampled = 0u32;
                 for (i, &p) in probs.iter().enumerate() {

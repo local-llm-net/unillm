@@ -80,8 +80,8 @@ impl Sampler {
             .collect();
 
         use rand::Rng;
-        let mut rng = rand::thread_rng();
-        let r: f32 = rng.gen();
+        let mut rng = rand::rng();
+        let r: f32 = rng.random();
         let mut cum = 0.0;
         for (idx, prob) in &probs {
             cum += prob;
@@ -361,8 +361,8 @@ fn softmax(logits: &[f32]) -> ModelResult<Vec<f32>> {
 /// Sample a token index from a probability distribution using CDF
 fn sample_from_probabilities(probabilities: &[f32]) -> ModelResult<u32> {
     use rand::Rng;
-    let mut rng = rand::thread_rng();
-    let random_val: f32 = rng.gen();
+    let mut rng = rand::rng();
+    let random_val: f32 = rng.random();
     let mut cumulative = 0.0;
 
     for (idx, &prob) in probabilities.iter().enumerate() {

@@ -1263,8 +1263,8 @@ impl Model for LLaVAModelV2 {
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
-                let mut rng = rand::thread_rng();
-                let random_val: f32 = rng.gen();
+                let mut rng = rand::rng();
+                let random_val: f32 = rng.random();
                 let mut cumulative = 0.0;
                 let mut sampled = 0u32;
                 for (idx, &prob) in probs.iter().enumerate() {
@@ -1449,8 +1449,8 @@ impl LLaVAModelV2 {
                     .map(|&x| (x - max_val).exp() / exp_sum)
                     .collect();
 
-                let mut rng = rand::thread_rng();
-                let random_val: f32 = rng.gen();
+                let mut rng = rand::rng();
+                let random_val: f32 = rng.random();
                 let mut cumulative = 0.0;
                 let mut sampled = 0u32;
                 for (idx, &prob) in probs.iter().enumerate() {
