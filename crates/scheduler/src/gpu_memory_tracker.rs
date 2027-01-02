@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 pub struct GpuMemoryTracker {
     /// Reference to GPU cache for direct memory monitoring
     gpu_cache: Arc<Mutex<GpuIntegratedCache>>,
-    /// Current available memory (updated atomically)
-    available_memory: AtomicUsize,
+    /// Track usage rather than free space so overcommit survives partial frees.
+    allocated_memory: AtomicUsize,
     /// Circular buffer of recent allocation events
     allocation_history: Mutex<CircularBuffer<AllocationEvent>>,
     /// Fragmentation analysis component
@@ -36,15 +36,11 @@ pub struct GpuMemoryTracker {
 impl GpuMemoryTracker {
     /// Create a new GPU memory tracker
     pub fn new(gpu_cache: Arc<Mutex<GpuIntegratedCache>>, total_memory: usize) -> Self {
-        let available_memory = {
-            let cache_guard = gpu_cache.lock().unwrap();
-            let stats = cache_guard.get_stats();
-            1024 * 1024 * 1024 - stats.gpu_memory_usage // TODO: get real total memory
-        };
+        let allocated = gpu_cache.lock().unwrap().get_stats().gpu_memory_usage;
 
         Self {
             gpu_cache,
-            available_memory: AtomicUsize::new(available_memory),
+            allocated_memory: AtomicUsize::new(allocated),
             allocation_history: Mutex::new(CircularBuffer::new(1000)),
             fragmentation_monitor: FragmentationAnalyzer::new(),
             oom_predictor: OOMPredictor::new(),
@@ -59,7 +55,8 @@ impl GpuMemoryTracker {
 
         // Calculate total memory requirement
         let memory_requirement = self.calculate_batch_memory_requirement(requests);
-        let current_available = self.available_memory.load(Ordering::Acquire);
+        let (used, current_available) = self.memory_usage();
+        let pressure_level = self.pressure_for(used);
 
         // Check basic feasibility
         if memory_requirement.total_bytes > current_available {
@@ -70,7 +67,7 @@ impl GpuMemoryTracker {
                 required_memory: memory_requirement.total_bytes,
                 fragmentation_overhead: 0,
                 estimated_allocation_time: Duration::from_millis(0),
-                memory_pressure_level: self.calculate_memory_pressure(),
+                memory_pressure_level: pressure_level,
                 recommendation: AllocationRecommendation::Reject,
                 analysis_time: start_time.elapsed(),
             };
@@ -83,8 +80,6 @@ impl GpuMemoryTracker {
         let effective_requirement = memory_requirement.total_bytes + fragmentation_overhead;
 
         let feasible = effective_requirement < current_available;
-        let pressure_level = self.calculate_memory_pressure();
-
         // Get allocation time estimate
         let estimated_allocation_time = self.estimate_allocation_time(&memory_requirement);
 
@@ -112,8 +107,8 @@ impl GpuMemoryTracker {
     /// Suggest optimal batch size given current memory constraints
     pub fn suggest_batch_size(&self, requests: &[Request]) -> OptimalBatchSize {
         let start_time = Instant::now();
-        let current_available = self.available_memory.load(Ordering::Acquire);
-        let pressure_level = self.calculate_memory_pressure();
+        let (used, current_available) = self.memory_usage();
+        let pressure_level = self.pressure_for(used);
 
         // Start with conservative estimate if under pressure
         let max_safe_memory = if pressure_level > 0.7 {
@@ -130,8 +125,8 @@ impl GpuMemoryTracker {
         // Calculate expected performance metrics
         let optimal_requests = &requests[..optimal_size.min(requests.len())];
         let memory_requirement = self.calculate_batch_memory_requirement(optimal_requests);
-        let expected_throughput = self.estimate_throughput(optimal_requests, &memory_requirement);
-        let expected_latency = self.estimate_batch_latency(optimal_requests, &memory_requirement);
+        let expected_throughput = self.estimate_throughput(current_available, &memory_requirement);
+        let expected_latency = self.estimate_batch_latency(pressure_level, &memory_requirement);
 
         OptimalBatchSize {
             recommended_size: optimal_size,
@@ -147,9 +142,10 @@ impl GpuMemoryTracker {
 
     /// Update memory tracking after allocation
     pub fn record_allocation(&self, event: AllocationEvent) {
-        // Update available memory atomically
-        self.available_memory
-            .fetch_sub(event.size, Ordering::AcqRel);
+        self.allocated_memory
+            .update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.saturating_add(event.size)
+            });
 
         // Record in allocation history
         {
@@ -169,8 +165,10 @@ impl GpuMemoryTracker {
 
     /// Update memory tracking after deallocation
     pub fn record_deallocation(&self, size: usize, allocation_id: u64) {
-        // Update available memory atomically
-        self.available_memory.fetch_add(size, Ordering::AcqRel);
+        self.allocated_memory
+            .update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.saturating_sub(size)
+            });
 
         let event = AllocationEvent {
             timestamp: Instant::now(),
@@ -198,10 +196,7 @@ impl GpuMemoryTracker {
 
     /// Get current memory statistics
     pub fn get_memory_stats(&self) -> GpuMemoryStats {
-        let cache_stats = {
-            let cache_guard = self.gpu_cache.lock().unwrap();
-            cache_guard.get_stats()
-        };
+        let (used, available) = self.memory_usage();
 
         let history_stats = {
             let history = self.allocation_history.lock().unwrap();
@@ -209,11 +204,11 @@ impl GpuMemoryTracker {
         };
 
         GpuMemoryStats {
-            total_memory: 0, // TODO: get total from GPU memory pool
-            allocated_memory: cache_stats.gpu_memory_usage,
-            available_memory: self.available_memory.load(Ordering::Acquire),
+            total_memory: self.memory_watermarks.total_memory,
+            allocated_memory: used,
+            available_memory: available,
             fragmentation_ratio: self.fragmentation_monitor.current_fragmentation_ratio(),
-            memory_pressure: self.calculate_memory_pressure(),
+            memory_pressure: self.pressure_for(used),
             allocation_rate: history_stats.allocations_per_second,
             deallocation_rate: history_stats.deallocations_per_second,
             average_allocation_size: history_stats.average_allocation_size,
@@ -254,14 +249,22 @@ impl GpuMemoryTracker {
         }
     }
 
-    fn calculate_memory_pressure(&self) -> f64 {
-        let cache_stats = {
-            let cache_guard = self.gpu_cache.lock().unwrap();
-            cache_guard.get_stats()
-        };
+    fn memory_usage(&self) -> (usize, usize) {
+        // Reservations and the cache may describe the same allocation.
+        let cached = self.gpu_cache.lock().unwrap().get_stats().gpu_memory_usage;
+        let used = cached.max(self.allocated_memory.load(Ordering::Acquire));
+        (
+            used,
+            self.memory_watermarks.total_memory.saturating_sub(used),
+        )
+    }
 
-        let utilization = cache_stats.gpu_memory_usage as f64
-            / (cache_stats.gpu_memory_usage + 1024 * 1024 * 1024) as f64; // TODO: get real total
+    fn pressure_for(&self, used: usize) -> f64 {
+        let total = self.memory_watermarks.total_memory;
+        if total == 0 {
+            return 1.0;
+        }
+        let utilization = used as f64 / total as f64;
 
         // Pressure increases exponentially as we approach memory limits
         if utilization > 0.95 {
@@ -316,30 +319,23 @@ impl GpuMemoryTracker {
         self.find_optimal_batch_size(requests, available)
     }
 
-    fn estimate_throughput(
-        &self,
-        _requests: &[Request],
-        requirement: &BatchMemoryRequirement,
-    ) -> f64 {
+    fn estimate_throughput(&self, available: usize, requirement: &BatchMemoryRequirement) -> f64 {
         // Simplified throughput estimation based on token count and memory efficiency
         let base_throughput = requirement.total_tokens as f64 / 100.0; // 100 tokens/second baseline
-        let memory_efficiency_factor = 1.0
-            - (requirement.total_bytes as f64
-                / self.available_memory.load(Ordering::Acquire) as f64)
-                .min(1.0)
-                * 0.2;
+        let memory_efficiency_factor =
+            1.0 - (requirement.total_bytes as f64 / available.max(1) as f64).min(1.0) * 0.2;
 
         base_throughput * memory_efficiency_factor
     }
 
     fn estimate_batch_latency(
         &self,
-        _requests: &[Request],
+        pressure: f64,
         requirement: &BatchMemoryRequirement,
     ) -> Duration {
         // Simplified latency estimation
         let base_latency_ms = requirement.average_tokens_per_sequence as f64 * 0.01; // 10μs per token
-        let memory_pressure_penalty = self.calculate_memory_pressure() * 5.0; // Up to 5ms penalty
+        let memory_pressure_penalty = pressure * 5.0; // Up to 5ms penalty
 
         Duration::from_millis((base_latency_ms + memory_pressure_penalty) as u64)
     }
@@ -510,14 +506,12 @@ impl OOMPredictor {
 }
 
 pub struct MemoryWatermarks {
-    _total_memory: usize,
+    total_memory: usize,
 }
 
 impl MemoryWatermarks {
     pub fn new(total_memory: usize) -> Self {
-        Self {
-            _total_memory: total_memory,
-        }
+        Self { total_memory }
     }
 
     pub fn current_status(&self) -> WatermarkStatus {
@@ -542,5 +536,68 @@ impl AllocationMetrics {
     pub fn record_deallocation(&self, _size: usize) {}
     pub fn peak_usage(&self) -> usize {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cache() -> Arc<Mutex<GpuIntegratedCache>> {
+        Arc::new(Mutex::new(
+            GpuIntegratedCache::new_cpu(16, 64, 16, 4).unwrap(),
+        ))
+    }
+
+    fn allocation(size: usize) -> AllocationEvent {
+        AllocationEvent {
+            timestamp: Instant::now(),
+            event_type: AllocationEventType::Allocate,
+            size,
+            allocation_id: None,
+            sequence_id: None,
+            fragmentation_before: 0.0,
+            fragmentation_after: 0.0,
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn configured_capacity_accounts_for_large_allocations() {
+        const GIB: usize = 1 << 30;
+        let tracker = GpuMemoryTracker::new(cache(), 8 * GIB);
+        tracker.record_allocation(allocation(2 * GIB));
+        let stats = tracker.get_memory_stats();
+        assert_eq!(stats.total_memory, 8 * GIB);
+        assert_eq!(stats.allocated_memory, 2 * GIB);
+        assert_eq!(stats.available_memory, 6 * GIB);
+        assert_eq!(stats.memory_pressure, 0.0);
+    }
+
+    #[test]
+    fn capacity_stays_bounded_when_usage_exceeds_the_limit() {
+        let tracker = GpuMemoryTracker::new(cache(), 100);
+        tracker.record_allocation(allocation(150));
+        assert_eq!(tracker.get_memory_stats().available_memory, 0);
+        assert_eq!(tracker.get_memory_stats().memory_pressure, 1.0);
+        tracker.record_deallocation(20, 1);
+        assert_eq!(tracker.get_memory_stats().available_memory, 0);
+        tracker.record_deallocation(200, 2);
+        assert_eq!(tracker.get_memory_stats().available_memory, 100);
+    }
+
+    #[test]
+    fn capacity_accounts_for_existing_cache_usage() {
+        let cache = cache();
+        cache
+            .lock()
+            .unwrap()
+            .allocate_sequence(&[1, 2], 16, 16, 2)
+            .unwrap();
+        let used = cache.lock().unwrap().get_stats().gpu_memory_usage;
+        assert!(used > 0);
+        let tracker = GpuMemoryTracker::new(cache, used - 1);
+        assert_eq!(tracker.get_memory_stats().available_memory, 0);
+        assert_eq!(tracker.get_memory_stats().memory_pressure, 1.0);
     }
 }

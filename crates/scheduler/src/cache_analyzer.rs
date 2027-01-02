@@ -15,12 +15,21 @@ use std::time::{Duration, Instant};
 pub struct CacheAwareAnalyzer {
     /// Reference to the GPU-integrated cache system
     gpu_cache: Arc<Mutex<GpuIntegratedCache>>,
+    total_memory: usize,
 }
 
 impl CacheAwareAnalyzer {
     /// Create a new cache analyzer with GPU integration
     pub fn new(gpu_cache: Arc<Mutex<GpuIntegratedCache>>) -> Self {
-        Self { gpu_cache }
+        let total_memory = gpu_cache
+            .lock()
+            .unwrap()
+            .get_device_properties()
+            .map_or(0, |device| device.total_memory);
+        Self {
+            gpu_cache,
+            total_memory,
+        }
     }
 
     /// Analyze a batch of requests for cache optimization opportunities
@@ -207,9 +216,14 @@ impl CacheAwareAnalyzer {
         let bytes_per_token = 32; // Estimate: 16 bytes K + 16 bytes V
         let total_memory_needed = total_tokens * bytes_per_token;
 
-        let available_memory = 1024 * 1024 * 1024 - cache_stats.gpu_memory_usage; // TODO: get real total
-        let memory_utilization = cache_stats.gpu_memory_usage as f64
-            / (cache_stats.gpu_memory_usage + available_memory) as f64;
+        let available_memory = self
+            .total_memory
+            .saturating_sub(cache_stats.gpu_memory_usage);
+        let memory_utilization = if self.total_memory == 0 {
+            1.0
+        } else {
+            cache_stats.gpu_memory_usage as f64 / self.total_memory as f64
+        };
 
         // Calculate pressure score (0.0 = no pressure, 1.0 = critical)
         let pressure_score = if memory_utilization > 0.9 {
@@ -375,4 +389,29 @@ pub struct MemoryAnalysis {
 pub struct PerformancePrediction {
     pub expected_latency: Duration,
     pub expected_throughput: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_pressure_saturates_when_usage_exceeds_capacity() {
+        let cache = GpuIntegratedCache::new_cpu(16, 64, 16, 4).unwrap();
+        let total = cache.get_device_properties().unwrap().total_memory;
+        let analyzer = CacheAwareAnalyzer::new(Arc::new(Mutex::new(cache)));
+        assert_eq!(analyzer.total_memory, total);
+        assert!(
+            analyzer
+                .analyze_memory_requirements(&[], &Default::default())
+                .allocation_feasible
+        );
+        let stats = GpuIntegratedCacheStats {
+            gpu_memory_usage: usize::MAX,
+            ..Default::default()
+        };
+        let result = analyzer.analyze_memory_requirements(&[], &stats);
+        assert!(!result.allocation_feasible);
+        assert_eq!(result.pressure_score, 1.0);
+    }
 }

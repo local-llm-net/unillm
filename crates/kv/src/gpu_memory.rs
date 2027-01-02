@@ -540,6 +540,10 @@ impl GpuAwareMemoryPool {
         Ok(())
     }
 
+    pub(crate) fn device_properties(&self) -> &GpuDeviceProperties {
+        &self.device_properties
+    }
+
     /// Get memory usage statistics
     pub fn get_memory_stats(&self) -> GpuMemoryStats {
         let (available, total) = self.backend.get_available_memory().unwrap_or((0, 0));

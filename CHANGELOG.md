@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The scheduler uses the configured GPU memory capacity and reports zero
+  available bytes when usage exceeds it.
+
 ### Changed
 
 - `unillm-runtime` no longer depends on `chrono`, `prometheus` or `bincode`,

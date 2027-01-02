@@ -351,20 +351,14 @@ impl GpuIntegratedCache {
 
     /// Get GPU device properties
     pub fn get_device_properties(&self) -> GpuMemoryResult<crate::gpu_memory::GpuDeviceProperties> {
-        let _gpu_pool =
+        let gpu_pool =
             self.gpu_memory_pool
                 .lock()
                 .map_err(|_| GpuMemoryError::AllocationFailed {
                     reason: "Failed to lock GPU memory pool".to_string(),
                 })?;
 
-        // TODO: Add method to get device properties from pool
-        // gpu_pool.get_device_properties()
-
-        // Placeholder return
-        Err(GpuMemoryError::AllocationFailed {
-            reason: "get_device_properties not yet implemented".to_string(),
-        })
+        Ok(gpu_pool.device_properties().clone())
     }
 }
 
